@@ -60,3 +60,11 @@ def test_sigma_edges_min_group():
     rng = np.random.default_rng(0)
     assert len(C.sigma_edges(rng.random(120), 4, 50)) == 1     # 4 dilim × 30 < 50 → 2 dilim
     assert len(C.sigma_edges(rng.random(40), 4, 50)) == 0
+
+
+def test_mondrian_no_accepted_positives():
+    cal = C.fit(np.arange(100), [1.0, 2.0], [2.0, 4.0], [1.0, 1.0],
+                ALPHA, BETA, mondrian_bins=4)
+    assert cal.edges.size == 0
+    np.testing.assert_array_equal(cal.n_pos_acc, [0])
+    np.testing.assert_array_equal(cal.q, [np.inf])

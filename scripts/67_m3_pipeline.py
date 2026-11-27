@@ -52,10 +52,10 @@ def calib_frame(h2, h3, pairs):
     """Çevrimdışı satır 6 verisi: calib (çift, 4a dönmesi) + S; ayrıca eğitilmiş S modeli ve eğitim entropi dolgusu."""
     tr, ca = S61.load_split("train", pairs), S61.load_split("calib", pairs)
     model = S64.fit_S(tr, h2)
-    ca["S"] = S61.predict(model, S61.feat_matrix(ca, h2["score_model"]["features"]))
+    ca["S"] = S61.score_frame(model, ca, h2["score_model"]["features"])
     dec = pd.read_csv(S61.M1_DECISIONS.format(model=h3["system"]["m1_model"]))
     ca_f = S64.frame_rows(ca, dec[dec.row == "4a"].set_index("pair_id").rot)
-    return model, float(tr.entropy_bits.max()), ca_f
+    return model, model["entropy_fill"], ca_f
 
 
 def export(h2, h3, pairs) -> dict:
@@ -78,10 +78,10 @@ def export(h2, h3, pairs) -> dict:
                          "sigma_scale_matcher": 1.0}}
     loc = P.Localizer(params)                                # RoMa'sız denetim: öznitelik satırı → karar
     dec = [loc.decide(f, int(f["rot"]), 1.0) for f in d.to_dict("records")]
-    dS = np.abs(np.array([x.score for x in dec]) - s)
+    dS = np.abs(np.array([x.score for x in dec]) - d.S.to_numpy(float))
     fin = np.isfinite(d.entropy_bits.to_numpy())
-    params["check"] = {"max_abs_dS": float(dS[fin].max()), "n_entropy_nan": int((~fin).sum()),
-                       "accept_agree": float(np.mean([x.accept for x in dec] == (s > cal.tau))),
+    params["check"] = {"max_abs_dS": float(dS.max()), "n_entropy_nan": int((~fin).sum()),
+                       "accept_agree": float(np.mean([x.accept for x in dec] == cal.accept(s))),
                        "radius_agree": float(np.mean(np.isclose([x.radius_m for x in dec], cal.radius(sig))))}
     print("denetim (çevrimdışı satırlar → Localizer.decide):", params["check"])
     OUT.mkdir(parents=True, exist_ok=True)

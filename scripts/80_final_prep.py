@@ -124,7 +124,7 @@ def step_meas(pairs: pd.DataFrame, h2: dict) -> None:
     params = json.loads(Path("results/faz4/m3/m3_params_h3_v1.json").read_text(encoding="utf-8"))
     pi = pairs.set_index("pair_id")
     tr, ts = S61.load_split("train", pi), S61.load_split("test", pi)
-    ts["S"] = S61.predict(S64.fit_S(tr, h2), S61.feat_matrix(ts, h2["score_model"]["features"]))
+    ts["S"] = S61.score_frame(S64.fit_S(tr, h2), ts, h2["score_model"]["features"])
     z = np.load(PREP / "m1_probs_test.npz", allow_pickle=True)
     rot = pd.Series([ROTS[i] for i in z["probs"].argmax(1)], index=z["pair_id"])
     d = S64.frame_rows(ts, rot)

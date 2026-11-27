@@ -1,4 +1,4 @@
-"""4G – pipeline.py: tek satır öznitelik vektörü 61_m2_score.feat_matrix ile aynı; karar ve enlem/boylam dönüşümü."""
+"""Canlı M3 ve çevrimdışı skor: öznitelik, karar ve koordinat dönüşümü."""
 from __future__ import annotations
 
 import importlib.util
@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 pytest.importorskip("torch")  # CI'da GPU paketleri kurulmaz (pipeline → m2_volume)
+from guvenloc import m2_volume as V
 from guvenloc import pipeline as P
 from guvenloc.geo import EARTH_R
 
@@ -33,16 +34,24 @@ def _rows(n=50, seed=0):
                        "rho": rng.random(n) * 3, "spread_m": rng.gamma(2, 5, n), "entropy_bits": rng.random(n) * 8,
                        "frac_dropped": rng.random(n) * 0.2, "n_inliers": rng.integers(0, 2000, n),
                        "x": rng.random(n) * 1000, "y": rng.random(n) * 1000, "theta": rng.random(n) * 360})
-    df.loc[3, "spread_m"] = np.nan
+    if n > 3:
+        df.loc[3, "spread_m"] = np.nan
     return df
 
 
 def test_feat_vector_matches_feat_matrix():
     df = _rows()
-    X = _s61().feat_matrix(df, FEATS)
-    fill = float(df.entropy_bits.max())
-    for i, f in enumerate(df.to_dict("records")):
-        assert np.allclose(P.feat_vector(f, FEATS, fill), X[i])
+    df["correct"] = np.arange(len(df)) % 2 == 0
+    offline = _s61()
+    model = offline.fit_frame_score(df, FEATS, "correct", 1.0)
+    loc = P.Localizer({"tau": 0.0, "q": [3.0], "entropy_fill": model["entropy_fill"],
+                       "volume_cfg": {}, "score_model": model | {"features": FEATS}})
+    eval_df = _rows(2)
+    eval_df["entropy_bits"] = [np.nan, 45.0]
+    scores = offline.score_frame(model, eval_df, FEATS)
+    np.testing.assert_allclose(scores, [loc.score(f) for f in eval_df.to_dict("records")])
+    eval_df.loc[1, "entropy_bits"] = 12.0
+    assert offline.score_frame(model, eval_df, FEATS)[0] == pytest.approx(scores[0])
 
 
 def test_decide_threshold_and_radius():
@@ -65,3 +74,17 @@ def test_tile_px_to_latlon():
     assert math.isclose(math.radians(lon - lon0) * EARTH_R * math.cos(math.radians(lat0)), 500.0, rel_tol=1e-9)
     lat, _ = P.tile_px_to_latlon(px / 2 - 0.5, -0.5, lat0, lon0, size, px)           # üst kenar: 500 m kuzey
     assert math.isclose(math.radians(lat - lat0) * EARTH_R, 500.0, rel_tol=1e-9)
+
+
+def test_decide_rejects_empty_volume_above_threshold():
+    loc = P.Localizer.load(ROOT / "docs/sonuclar/faz4/m3_params_h3_v1.json")
+    rng = np.random.default_rng(100)
+    u = rng.uniform(0, 200, (20, 2))
+    covariance = np.repeat((np.eye(2) * 2500)[None], len(u), axis=0)
+    volume = V.build_volume(u, u + 100, np.full(len(u), 0.5), covariance, covariance * 0,
+                            1.0, (200, 200), 512, 1.0, loc.vcfg, device="cpu")
+    f = V.metrics(volume) | {"n_inliers": len(u)}
+    d = loc.decide(f, 0, 1.0)
+    assert f["mass"] == 0 and np.isnan(d.xy).all()
+    assert d.score > loc.cal.tau
+    assert not d.accept

@@ -42,7 +42,7 @@ ROTS = (0, 90, 180, 270)
 def fit_S(tr: pd.DataFrame, h2: dict):
     sm = h2["score_model"]
     tcol = {"peak": "ok_m2", "shared": "ok_ransac"}[sm.get("target_label", "peak")]
-    return S61.fit_logistic(S61.feat_matrix(tr, sm["features"]), tr[tcol].to_numpy(float), float(sm["C"]))
+    return S61.fit_frame_score(tr, sm["features"], tcol, float(sm["C"]))
 
 
 def frame_rows(df: pd.DataFrame, rot: pd.Series) -> pd.DataFrame:
@@ -64,9 +64,10 @@ def variants(d: pd.DataFrame, floor: float) -> dict:
     err_v = np.where(d.is_pos, d.err_m.fillna(np.inf), np.nan)
     err_r = d.err_ransac.to_numpy(float)
     one = np.ones(len(d))
-    return {"6": (d.S.to_numpy(float), err_v, sig, sig, None),
-            "6-std": (d.S.to_numpy(float), err_v, one, sig, None),
-            "6-M": (d.S.to_numpy(float), err_v, sig, sig, 4),
+    scores = np.where(C.volume_usable(d.x, d.y, d.theta, d.mass) & np.isfinite(d.S), d.S, -np.inf)
+    return {"6": (scores, err_v, sig, sig, None),
+            "6-std": (scores, err_v, one, sig, None),
+            "6-M": (scores, err_v, sig, sig, 4),
             "6-inl": (d.n_inliers.to_numpy(float), err_r, sig, sig, None)}
 
 
@@ -107,8 +108,8 @@ def final(h3: dict, h2: dict, rehearse: bool = False) -> int:
     feats, model = h2["score_model"]["features"], h3["system"]["m1_model"]
     tr, ca, te = (S61.load_split(s, pairs) for s in ("train", "calib", "calib" if rehearse else "test"))
     sm = fit_S(tr, h2)
-    ca["S"] = S61.predict(sm, S61.feat_matrix(ca, feats))
-    te["S"] = S61.predict(sm, S61.feat_matrix(te, feats))
+    ca["S"] = S61.score_frame(sm, ca, feats)
+    te["S"] = S61.score_frame(sm, te, feats)
     dec_c = pd.read_csv(S61.M1_DECISIONS.format(model=model))
     dec_t = pd.read_csv(S61.M1_DECISIONS.format(model=model) if rehearse
                         else out / f"roma_row4_decisions_{model}_test.csv")
@@ -175,11 +176,11 @@ def main() -> int:
     model = h3["system"]["m1_model"]
 
     tr, ca = S61.load_split("train", pairs), S61.load_split("calib", pairs)
-    ca["S"] = S61.predict(fit_S(tr, h2), S61.feat_matrix(ca, feats))
+    ca["S"] = S61.score_frame(fit_S(tr, h2), ca, feats)
     dec = pd.read_csv(S61.M1_DECISIONS.format(model=model))
     ca_f = frame_rows(ca, dec[dec.row == "4a"].set_index("pair_id").rot)
     v04 = tr[tr.region == "04"].copy()
-    v04["S"] = S61.predict(fit_S(tr[tr.region != "04"], h2), S61.feat_matrix(v04, feats))
+    v04["S"] = S61.score_frame(fit_S(tr[tr.region != "04"], h2), v04, feats)
     rot04 = m1_rot_04(model, pairs_all)
     v04_f = frame_rows(v04, rot04)
     data = pd.concat([ca_f, v04_f], ignore_index=True)

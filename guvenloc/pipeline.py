@@ -5,8 +5,8 @@ Akış (tek kare × tek karo, 1 RoMa çağrısı):
   2. RoMa v2 (drone r° saat yönünde) → MatchSet (Σ ham, meta.sigma_scale = 1; önbellek cache/v1 ile aynı).
   3. RANSAC özellikleri (baselines.features, 5 px) → n_inliers;  oylama hacmi (m2_volume) → tepe (x̂, ŷ, θ̂),
      yayılım spread_m, destek, ρ, entropi …
-  4. S = h2_v3 lojistik skoru (61_m2_score.feat_matrix ile aynı öznitelikler).
-  5. Conformal (m3_conformal): kabul ⇔ S > τ;  σ̂ = max(spread_m (NaN → 50), 2 m);  yarıçap = q̂ · σ̂.
+  4. S = h2_v3 lojistik skoru (61_m2_score ile aynı öznitelikler ve eğitim dolgusu).
+  5. Conformal (m3_conformal): geçerli hacim ve S > τ; σ̂ = max(spread_m (NaN → 50), 2 m); yarıçap = q̂ · σ̂.
 
 Parametreler (S ağırlıkları, τ, q̂) `scripts/67_m3_pipeline.py --export` ile dosyaya yazılır:
 S eğitim bölgelerinde (h2_v3), τ ve q̂ kalibrasyon bölgelerinde (configs/h3.yaml calibration_regions).
@@ -24,11 +24,11 @@ import numpy as np
 from guvenloc import baselines as B
 from guvenloc import m2_volume as V
 from guvenloc.geo import EARTH_R
-from guvenloc.m3_conformal import Calibration
+from guvenloc.m2_score import SPREAD_NAN_M, feature_vector
+from guvenloc.m3_conformal import Calibration, volume_usable
 from guvenloc.matcher import MatchSet
 
 ROTS = (0, 90, 180, 270)
-SPREAD_NAN_M = 50.0
 
 
 @dataclass
@@ -57,14 +57,7 @@ def feature_row(ms: MatchSet, scale_s: float, tile_px: int, mpp: float, vcfg: V.
 
 
 def feat_vector(f: dict, names, entropy_fill: float) -> np.ndarray:
-    """61_m2_score.feat_matrix'in tek satırlık karşılığı; entropy NaN → eğitim kümesinin en büyüğü (entropy_fill)."""
-    ent = f["entropy_bits"]
-    cols = {"log1p_support": math.log1p(max(f["support"], 0.0)), "log1p_sum_c": math.log1p(f["sum_c"]),
-            "support_frac": f["support_frac"], "rho": f["rho"],
-            "spread_m": SPREAD_NAN_M if not np.isfinite(f["spread_m"]) else f["spread_m"],
-            "entropy_bits": ent if np.isfinite(ent) else entropy_fill, "frac_dropped": f["frac_dropped"],
-            "log1p_inliers": math.log1p(max(f["n_inliers"], 0))}
-    return np.array([float(cols[n]) for n in names])
+    return feature_vector(f, names, entropy_fill)
 
 
 def tile_px_to_latlon(x: float, y: float, tile_lat: float, tile_lon: float, tile_size_m: float,
@@ -102,12 +95,13 @@ class Localizer:
         s = self.score(f)
         sig = max(SPREAD_NAN_M if not np.isfinite(f["spread_m"]) else float(f["spread_m"]),
                   float(self.p["sigma_floor_m"]))
-        x, y = float(f["x"]), float(f["y"])
+        x, y, theta = float(f["x"]), float(f["y"]), float(f["theta"])
+        usable = volume_usable(x, y, theta, f.get("mass", 1.0))
         ll = None
-        if geo is not None and np.isfinite(x):
+        if geo is not None and np.isfinite(x) and np.isfinite(y):
             ll = tile_px_to_latlon(x, y, geo["tile_lat"], geo["tile_lon"], geo["tile_size_m"], geo["tile_px"])
-        return Decision(xy=(x, y), latlon=ll, theta=float(f["theta"]), sigma_hat=sig, score=s,
-                        accept=bool(self.cal.accept(np.array([s]))[0]),
+        return Decision(xy=(x, y), latlon=ll, theta=theta, sigma_hat=sig, score=s,
+                        accept=bool(usable and self.cal.accept(s)),
                         radius_m=float(self.cal.radius(np.array([sig]))[0]), rot=int(rot),
                         n_inliers=int(f["n_inliers"]))
 

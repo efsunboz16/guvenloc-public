@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from guvenloc import metrics as M
 from guvenloc import stats as ST
+from guvenloc.m3_conformal import accepted_scores, volume_usable
 
 
 def _load(name, file):
@@ -58,7 +59,7 @@ def build(split: str, src: Path, h2v: dict, h3p: dict, filt: pd.DataFrame, model
     S64 = _load("m3s64", "scripts/64_m3_conformal.py")
     h2 = yaml.safe_load(Path("configs/h2.yaml").read_text(encoding="utf-8"))
     tr, ev = S61.load_split("train", pairs), S61.load_split(split, pairs)
-    ev["S"] = S61.predict(S64.fit_S(tr, h2), S61.feat_matrix(ev, h2["score_model"]["features"]))
+    ev["S"] = S61.score_frame(S64.fit_S(tr, h2), ev, h2["score_model"]["features"])
     a4 = S64.frame_rows(ev, dec[dec.row == "4a"].set_index("pair_id").rot)
     meta = pairs.loc[a4.pair_id]
     base = pd.DataFrame({"pair_id": a4.pair_id.to_numpy(), "is_pos": a4.is_pos.to_numpy(), "score": a4.S.to_numpy(),
@@ -68,7 +69,9 @@ def build(split: str, src: Path, h2v: dict, h3p: dict, filt: pd.DataFrame, model
                          "region": a4.region.to_numpy()})
     out.append(base.assign(row="5", accept=base.score >= h2v["rows"]["5a"]["tau"]))
     sig = np.maximum(a4.spread_m.fillna(50.0).to_numpy(float), h3p["sigma_floor_m"])
-    out.append(base.assign(row="6", accept=base.score > h3p["tau"], radius_m=h3p["q"][0] * sig))
+    usable = volume_usable(a4.x, a4.y, a4.theta, a4.mass)
+    accepted = usable & accepted_scores(base.score, h3p["tau"])
+    out.append(base.assign(row="6", accept=accepted, radius_m=h3p["q"][0] * sig))
     f = filt.copy()
     f["pair_id"] = f.region + "_" + f.num.map("{:04d}".format) + "_pos"
     fm = pairs.loc[f.pair_id]

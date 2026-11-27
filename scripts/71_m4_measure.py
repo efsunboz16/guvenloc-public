@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from guvenloc import m2_volume as V
 from guvenloc.cache import pair_file
+from guvenloc.m3_conformal import accepted_scores, volume_usable
 from guvenloc.matcher import MatchSet
 
 
@@ -47,11 +48,11 @@ POOL = 2                                       # 2 m → 4 m
 def frame_table(h2, h3, pairs) -> pd.DataFrame:
     tr, ca = S61.load_split("train", pairs), S61.load_split("calib", pairs)
     feats = h2["score_model"]["features"]
-    ca["S"] = S61.predict(S64.fit_S(tr, h2), S61.feat_matrix(ca, feats))
+    ca["S"] = S61.score_frame(S64.fit_S(tr, h2), ca, feats)
     tr["S"] = np.nan
     for r in TRAIN:
         m = tr.region == r
-        tr.loc[m, "S"] = S61.predict(S64.fit_S(tr[~m], h2), S61.feat_matrix(tr[m], feats))
+        tr.loc[m, "S"] = S61.score_frame(S64.fit_S(tr[~m], h2), tr[m], feats)
     dec = pd.read_csv(S61.M1_DECISIONS.format(model=h3["system"]["m1_model"]))
     ca_f = S64.frame_rows(ca, dec[dec.row == "4a"].set_index("pair_id").rot)
     tr_f = tr.loc[tr.groupby("pair_id").n_inliers.idxmax()]
@@ -78,7 +79,7 @@ def measure(d: pd.DataFrame, pairs: pd.DataFrame, params: dict, verbose: bool) -
     d = d.drop(columns=[c for c in ("tile_size_m", "tile_px", "gt_x", "gt_y", "label") if c in d]).join(
         pairs[["drone_path", "tile_lat", "tile_lon", "tile_size_m", "tile_px", "scale_s", "gt_x", "gt_y",
                "drone_lat", "drone_lon", "drone_m_per_px", "gt_heading", "terrain"]], on="pair_id")
-    d["accept"] = d.S > params["tau"]
+    d["accept"] = volume_usable(d.x, d.y, d.theta, d.mass) & accepted_scores(d.S, params["tau"])
     d["sigma_hat"] = np.maximum(d.spread_m.fillna(50.0), params["sigma_floor_m"])
     d["num"] = d.pair_id.str.split("_").str[1].astype(int)
     vcfg = V.VolumeCfg(**params["volume_cfg"])

@@ -21,6 +21,17 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
+def volume_usable(x, y, theta, mass=1.0):
+    """Kabul için sonlu bir konum/yön ve sıfırdan büyük oy kütlesi gerekir."""
+    x, y, theta, mass = (np.asarray(v) for v in (x, y, theta, mass))
+    return np.isfinite(x) & np.isfinite(y) & np.isfinite(theta) & np.isfinite(mass) & (mass > 0)
+
+
+def accepted_scores(scores, tau: float) -> np.ndarray:
+    scores = np.asarray(scores, float)
+    return np.isfinite(scores) & (scores > tau)
+
+
 def order_stat(x: np.ndarray, level: float) -> float:
     """⌈(n + 1)·level⌉-inci en küçük değer; n yetmezse +∞ (conformal sonlu örnek düzeltmesi)."""
     x = np.sort(np.asarray(x, float))
@@ -39,8 +50,10 @@ def radius_quantile(r: np.ndarray, beta: float) -> float:
 def sigma_edges(sigma: np.ndarray, bins: int, min_group: int) -> np.ndarray:
     """σ̂ yüzdelik sınırları (iç sınırlar); her grupta ≥ min_group örnek kalana dek dilim sayısı azaltılır."""
     sigma = np.asarray(sigma, float)
-    for b in range(bins, 0, -1):
-        edges = np.quantile(sigma, np.linspace(0, 1, b + 1)[1:-1]) if b > 1 else np.array([])
+    if sigma.size == 0:
+        return np.array([])
+    for b in range(bins, 1, -1):
+        edges = np.quantile(sigma, np.linspace(0, 1, b + 1)[1:-1])
         if np.bincount(np.searchsorted(edges, sigma, side="right"), minlength=b).min() >= min_group:
             return edges
     return np.array([])
@@ -58,7 +71,7 @@ class Calibration:
         return np.searchsorted(self.edges, np.asarray(sigma, float), side="right")
 
     def accept(self, scores: np.ndarray) -> np.ndarray:
-        return np.asarray(scores, float) > self.tau
+        return accepted_scores(scores, self.tau)
 
     def radius(self, sigma: np.ndarray) -> np.ndarray:
         sigma = np.asarray(sigma, float)
@@ -69,7 +82,7 @@ def fit(neg_scores, pos_scores, pos_err, pos_sigma, alpha: float, beta: float,
         mondrian_bins: int | None = None, min_group: int = 50) -> Calibration:
     """Kalibrasyon: negatiflerden τ, pozitif ∧ kabul edilmişlerden (dilim başına) q̂."""
     tau = reject_threshold(neg_scores, alpha)
-    acc = np.asarray(pos_scores, float) > tau
+    acc = accepted_scores(pos_scores, tau)
     err, sig = np.asarray(pos_err, float)[acc], np.asarray(pos_sigma, float)[acc]
     edges = sigma_edges(sig, mondrian_bins, min_group) if mondrian_bins else np.array([])
     g = np.searchsorted(edges, sig, side="right")

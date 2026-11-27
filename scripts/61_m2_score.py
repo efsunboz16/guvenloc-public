@@ -22,21 +22,13 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from guvenloc import metrics as M
 from guvenloc import stats as S
+from guvenloc.m2_score import feature_vector, training_entropy_fill
 from guvenloc.metrics import log_run
 
 OUT = Path("results/faz3/m2")
 BLOCK = 50
 TAU_4A = 709.0      # Faz 2 satır 4a eşiği: eğitim negatifleri, 4 dönme havuzu, FAR-neg ≤ 0,05 (56_m1c_roma.py)
 M1_DECISIONS = "results/faz2/m1/roma_row4_decisions_{model}_calib.csv"   # model: configs/h2.yaml m1_model
-
-
-def feat_matrix(df: pd.DataFrame, names) -> np.ndarray:
-    cols = {"log1p_support": np.log1p(df.support.clip(lower=0)), "log1p_sum_c": np.log1p(df.sum_c),
-            "support_frac": df.support_frac, "rho": df.rho, "spread_m": df.spread_m.fillna(50.0),
-            "entropy_bits": df.entropy_bits.fillna(df.entropy_bits.max()), "frac_dropped": df.frac_dropped}
-    if "n_inliers" in df:                                     # h2_v3 (F3-9): inlier sayısı da S'ye girer
-        cols["log1p_inliers"] = np.log1p(df.n_inliers.clip(lower=0))
-    return np.column_stack([np.asarray(cols[n], float) for n in names])
 
 
 def load_split(split: str, pairs: pd.DataFrame, tag: str = "v1") -> pd.DataFrame:
@@ -77,6 +69,16 @@ def predict(model, X):
     return Z @ model["w"]                                        # logit (sıralama için yeterli)
 
 
+def fit_frame_score(train: pd.DataFrame, names, target: str, C: float) -> dict:
+    entropy_fill = training_entropy_fill(train.entropy_bits)
+    X = feature_vector(train, names, entropy_fill)
+    return fit_logistic(X, train[target].to_numpy(float), C) | {"entropy_fill": entropy_fill}
+
+
+def score_frame(model: dict, frame: pd.DataFrame, names) -> np.ndarray:
+    return predict(model, feature_vector(frame, names, model["entropy_fill"]))
+
+
 def match_tau(score, correct, is_pos, target: float) -> float:
     """başarı@25 ≥ target olan en büyük eşik (calib)."""
     order = np.sort(np.unique(score))[::-1]
@@ -110,10 +112,11 @@ def main() -> int:
 
     tr, ca = load_split("train", pairs), load_split("calib", pairs)
     tcol = {"peak": "ok_m2", "shared": "ok_ransac"}[h2["score_model"].get("target_label", "peak")]
-    model = fit_logistic(feat_matrix(tr, feats), tr[tcol].to_numpy(float), float(h2["score_model"]["C"]))
-    tr["S"] = predict(model, feat_matrix(tr, feats))
-    ca["S"] = predict(model, feat_matrix(ca, feats))
-    singles = {n: (lambda df, n=n: feat_matrix(df, [n])[:, 0] * (-1 if n in ("rho", "entropy_bits") else 1))
+    model = fit_frame_score(tr, feats, tcol, float(h2["score_model"]["C"]))
+    tr["S"] = score_frame(model, tr, feats)
+    ca["S"] = score_frame(model, ca, feats)
+    singles = {n: (lambda df, n=n: feature_vector(df, [n], model["entropy_fill"])[:, 0]
+                 * (-1 if n in ("rho", "entropy_bits") else 1))
                for n in h2["ablation_single"]}
     for n, f in singles.items():
         ca[f"S_{n}"] = f(ca)
@@ -177,7 +180,7 @@ def main() -> int:
         final_guard.check("61_h2")
         split, out_dir = "test", Path("results/faz6/final")
         te = load_split("test", pairs)
-        te["S"] = predict(model, feat_matrix(te, feats))
+        te["S"] = score_frame(model, te, feats)
         for n, f in singles.items():
             te[f"S_{n}"] = f(te)
         dec_t = pd.read_csv(out_dir / f"roma_row4_decisions_{h2['m1_model']}_test.csv")

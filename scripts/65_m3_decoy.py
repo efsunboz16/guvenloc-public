@@ -94,12 +94,11 @@ def main() -> int:
     tr["S"] = np.nan
     for r in TRAIN:                                         # S: bölge-dışarıda (her bölge kendisi olmadan)
         m = tr.region == r
-        model = S61.fit_logistic(S61.feat_matrix(tr[~m], sm["features"]), tr[~m].ok_ransac.to_numpy(float),
-                                 float(sm["C"]))
-        tr.loc[m, "S"] = S61.predict(model, S61.feat_matrix(tr[m], sm["features"]))
+        model = S61.fit_frame_score(tr[~m], sm["features"], "ok_ransac", float(sm["C"]))
+        tr.loc[m, "S"] = S61.score_frame(model, tr[m], sm["features"])
         if real:
             md = dec.region == r
-            dec.loc[md, "S"] = S61.predict(model, S61.feat_matrix(dec[md], sm["features"]))
+            dec.loc[md, "S"] = S61.score_frame(model, dec[md], sm["features"])
     d = with_real_decoy(tr, dec) if real else with_decoy(tr)
     best = d.loc[d.groupby("pair_id").n_inliers.idxmax()].reset_index(drop=True)   # satır 2 dönmesi
     li, lid = np.log1p(best.n_inliers.clip(lower=0)), np.log1p(best.n_inliers_d.clip(lower=0))
