@@ -1,0 +1,24 @@
+# H4 ön-kaydı v2 (Faz 8, karar F8-6, 29.11.2026) — Faz 8 test koşusundan ÖNCE sabitlendi. Ölçütler h4_v1 ile AYNI.
+# Değişen (§4c, F8-4): κ 2 yerine 7 geliştirme bölgesinden; kabul h3_v2; dönme h1_v4.
+version: h4_v2
+rows:
+  single: "6"
+  filter: "7"
+frames: all_positive
+error: gps_m
+criteria:                  # h4_v1 ile aynı; TEST bölgelerinde (02, 03, 06), havuzlanmış
+  median_reduction_min: 0.20
+  wilcoxon_p_max: 0.05
+  coverage_min: 0.88
+radius:
+  spread: weighted_q90
+  kappa_from: development  # κ: 7 geliştirme bölgesinde (filtre ayarıyla, h3_v2 kabulüyle) %90 kapsama veren en küçük değer
+kappa_regions: ["01", "04", "05", "08", "09", "10", "11"]
+tuning_regions: ["01", "04", "08", "09", "10"]   # 72 GRID, 72 ölçütü (havuzlanmış medyan hata)
+gamma_m: 50                # satır 7-γ (F5-7, değişmedi)
+params: results/faz8/params_v2/filter_h4_v2.json  # 82_faz8_params.py
+secondary:
+  - başarı@25 ve @50 (McNemar)
+  - bölge başına medyan hata
+  - satır 7-noupd, 7-cv, 7-γ
+bootstrap: {block_frames: 50, B: 2000}

@@ -623,3 +623,6 @@ timestamp,script,config_hash,seed,git_commit,split,metric_name,value,notes
 2026-11-29T00:25:13,87_trap_loro.py,0d25f5c085d4,0,8785649,loro_D,far_mean_abs_dev,0.03755,
 2026-11-29T00:25:13,87_trap_loro.py,0d25f5c085d4,0,8785649,loro_D,far_max,0.20139,
 2026-11-29T00:25:13,87_trap_loro.py,0d25f5c085d4,0,8785649,loro_D,succ25_pooled,0.19513,
+2026-11-29T00:35:33,82_faz8_params.py,ff4a683a6480,0,715fd78,dev7,tau,-4.77674,
+2026-11-29T00:35:33,82_faz8_params.py,ff4a683a6480,0,715fd78,dev7,qhat,24.67687,
+2026-11-29T00:35:33,82_faz8_params.py,9345d53fcb6d,0,715fd78,dev7,kappa,2.52881,

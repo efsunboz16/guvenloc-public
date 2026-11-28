@@ -1,0 +1,16 @@
+# H1 ön-kaydı v4 (Faz 8, karar F8-6, 29.11.2026) — Faz 8 test koşusundan ÖNCE sabitlendi. Ölçütler h1_v3 ile AYNI.
+# Değişen yalnız sistem (F8-4): M1-C aynı yapılandırma, eğitim 4 → 7 geliştirme bölgesi; q 7 bölgede aynı kuralla.
+# Faz 6 sonuçları (h1_v3) birincil; bu ikinci değerlendirme bağımsız doğrulama değildir (faz8_plan §1.6).
+version: h1_v4
+m1_model: D2_olcek_rot90_dev7+D2_olcek_rot90_s1_dev7+D2_olcek_rot90_s2_dev7@tta   # 55 --dev-all, 3 tohum, sabit 9. epoch, TTA
+module: M1-C
+row: 4e
+reference_row: 2
+q: 0.825                 # results/faz8/q_sel_dev7.json (89_h1_dev.py): F2-10 kuralı, 7 bölge, çapraz uydurmalı olasılıklar
+criteria:                # h1_v3 ile aynı
+  heading_median_deg_max: 10.0
+  calls_per_pos_frame_max: 1.5
+  noninferiority_margin: 0.03
+bootstrap: {block_frames: 50, B: 2000}
+alpha_far_neg: 0.05      # 4a/4b/4c eşikleri eğitim negatiflerinden (56.train_taus), değişmedi
+model_selection: "seçim yok — sabit 9. epoch (F8-1b, F8-4); doğrulama bölgesi kalmadı"

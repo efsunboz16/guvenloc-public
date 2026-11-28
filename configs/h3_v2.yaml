@@ -1,0 +1,30 @@
+# H3 ön-kaydı v2 (Faz 8, karar F8-6, 29.11.2026) — Faz 8 test koşusundan ÖNCE sabitlendi. Ölçütler h3_v1 ile AYNI.
+# Değişen (F8-2, F8-4): q̂ 2 yerine 7 geliştirme bölgesinden (§4c); M1 kaynağı h1_v4. τ kuralı Faz 6 ile aynı.
+version: h3_v2
+system:
+  base_row: 5a
+  m1_model: D2_olcek_rot90_dev7+D2_olcek_rot90_s1_dev7+D2_olcek_rot90_s2_dev7@tta   # testte dönme: en olası (4a)
+  score: S_h2_v3
+  position: volume_peak
+  sigma_hat: spread_m
+  sigma_floor_m: 2.0
+alpha: 0.05
+beta: 0.10
+calibration:
+  tau_regions: ["05", "11"]          # negatiflerin S'si (bütün eğitimle eğitilmiş S), dönme çapraz uydurmalı M1-C 4a
+  q_regions: ["01", "04", "05", "08", "09", "10", "11"]   # kabul edilmiş pozitifler; S çapraz (eğitim t → eğitim \ {t})
+  params: results/faz8/params_v2/m3_params_h3_v2.json      # 82_faz8_params.py
+acceptance: geçerli hacim ∧ S > τ ∧ sonlu q̂ (§4a)
+criteria:                  # h3_v1 ile aynı; TEST bölgelerinde (02, 03, 06)
+  far_neg_max: 0.05
+  coverage_min: 0.88
+  coverage_hard_min: 0.88
+rows:
+  main: "6"
+  secondary:               # aynı kalibrasyon kaynaklarıyla; raporlanır, H3 kararı değil
+    "6-std": sabit yarıçap (σ̂ = 1)
+    "6-M": Mondrian, σ̂ dilimleri (4 dilim, grup n < 50 → birleştir)
+    "6-inl": skor = inlier sayısı, konum = RANSAC merkezi, σ̂ = spread_m
+    "6-tuzak": τ_r = test bölgesi r'nin kendi tuzak çiftlerinden (86 kuralı, etiketsiz; n < 50 → ana τ), q̂ 7 bölgeden
+               her bölge kendi tuzak τ'su ile (F8-2, F8-5a — ikincil kalır)
+bootstrap: {block_frames: 50, B: 2000}

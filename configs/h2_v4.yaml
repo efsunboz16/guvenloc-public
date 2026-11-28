@@ -1,0 +1,25 @@
+# H2 ön-kaydı v4 (Faz 8, karar F8-6, 29.11.2026) — Faz 8 test koşusundan ÖNCE sabitlendi. Ölçütler ve S modeli h2_v3 ile AYNI.
+# M2'nin rolü değişmedi (F8-4): konum hacim tepesi, skor S. Değişen yalnız M1 kaynağı (h1_v4).
+version: h2_v4
+m1_model: D2_olcek_rot90_dev7+D2_olcek_rot90_s1_dev7+D2_olcek_rot90_s2_dev7@tta
+rows:
+  baseline: 4a
+  method: 5a
+  secondary: [2v]
+correct: pos ∧ hata ≤ 25 m, hata ORTAK konum kestiriminden (satırın seçtiği dönmede RANSAC homografisi merkezi)
+false_accept: kabul ∧ ¬doğru  (negatif çiftler + 25 m dışı pozitifler; tüm çiftler üzerinden oran)
+threshold_matching:
+  baseline_tau: train FAR-neg ≤ 0.05 (satır 4a eşiği, 709 inlier, Faz 2 ile aynı)
+  method_tau: kalibrasyon bölgelerinde (05, 11) başarı@25'i satır 4a'nınkine eşit ya da büyük yapan en büyük S eşiği;
+              calib dönmeleri çapraz uydurmalı M1-C (88) → results/faz8/params_v2/h2_v4_taus.json (82)
+  secondary_tau_2v: h2_v3 ile aynı (M1'den bağımsız)
+criteria:                  # h2_v3 ile aynı
+  far_mcnemar_alpha: 0.05
+  auroc_diff_ci_low: 0.0
+bootstrap: {block_frames: 50, B: 2000}
+score_model:               # h2_v3 ile birebir aynı (82 assert eder)
+  kind: logistic_l2
+  C: 1.0
+  features: [log1p_support, support_frac, rho, spread_m, entropy_bits, log1p_sum_c, frac_dropped, log1p_inliers]
+  target_label: shared
+ablation_single: [log1p_support, rho, entropy_bits]
