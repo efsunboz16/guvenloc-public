@@ -3,6 +3,7 @@
   python scripts/87_trap_loro.py --m1        # calib tuzak karolarında M1-C 4a dönmesi (GPU, bir kez)
   python scripts/87_trap_loro.py             # 7 kat × 4 değişken → results/faz8/loro_v2_m3.json + docs/sonuclar/faz8/loro_v2_m3.md
   python scripts/87_trap_loro.py --groups    # 6 grup katı (08+09 birlikte; F8-3a) → loro_v2g_m3
+  python scripts/87_trap_loro.py --groups --rot m1cv   # F8-4: çapraz uydurmalı M1-C dönmesi (çift + tuzak) → loro_v3g_m3
 
 Değişkenler (satır 6; konum hacim tepesi, σ̂ = spread_m, S = h2_v3 ailesi):
   A  τ Faz 6 (calib \\ {r} negatifleri),  q̂ calib \\ {r}          = loro_v1 satır 6 (birebir denetlenir)
@@ -64,14 +65,14 @@ def m1_trap_rot(h3: dict) -> int:
     return 0
 
 
-def trap_rows() -> tuple[pd.DataFrame, pd.Series]:
+def trap_rows(rot_src: str = "f81a") -> tuple[pd.DataFrame, pd.Series]:
     tp = pd.read_csv(TRAP_PAIRS, dtype={"region": str, "tile_region": str}).set_index("pair_id")
     t = pd.concat([S61.load_split(s, tp, tag="trap_v1") for s in ("train", "calib")], ignore_index=True)
     assert not TEST & set(t.region) and not t.is_pos.any()
     rt = t[t.region.isin(TRAIN)]
     rot_tr = rt.loc[rt.groupby("pair_id").n_inliers.idxmax()].set_index("pair_id").rot
     rot_ca = pd.read_csv(TRAP_ROT).set_index("pair_id").rot
-    rot = pd.concat([rot_tr, rot_ca])
+    rot = pd.concat([rot_tr, rot_ca]) if rot_src == "f81a" else L85.m1cv_rot("trap")
     assert rot.index.is_unique and set(rot.index) == set(t.pair_id)
     return t, rot
 
@@ -181,15 +182,17 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--m1", action="store_true")
     ap.add_argument("--groups", action="store_true", help="grup katları (08+09 birlikte, F8-3a)")
+    ap.add_argument("--rot", choices=["f81a", "m1cv"], default="f81a")
     a = ap.parse_args()
     global VERSION
-    VERSION = "loro_v2g_m3" if a.groups else VERSION
-    ref = "loro_v1g.json" if a.groups else "loro_v1.json"
+    v = "loro_v3" if a.rot == "m1cv" else "loro_v2"
+    VERSION = f"{v}{'g' if a.groups else ''}_m3"
+    ref = ("loro_v3" if a.rot == "m1cv" else "loro_v1") + ("g" if a.groups else "") + ".json"
     h2, h3, _ = L85.cfgs()
     if a.m1:
         return m1_trap_rot(h3)
-    d, rot = L85.dev_rows(h3)
-    t, trot = trap_rows()
+    d, rot = L85.dev_rows(h3, a.rot)
+    t, trot = trap_rows(a.rot)
     loro1 = json.loads((OUT / ref).read_text(encoding="utf-8"))["folds"]
     res = {}
     folds = L85.fold_list(a.groups)

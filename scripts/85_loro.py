@@ -3,6 +3,13 @@
   python scripts/85_loro.py --check        # bu betiğin makinesi Faz 4/5 kuru denemelerini birebir üretiyor mu
   python scripts/85_loro.py                # 7 kat → results/faz8/loro_v1.json + docs/sonuclar/faz8/loro_v1.md
   python scripts/85_loro.py --groups       # 6 grup katı (08+09 birlikte; F8-3a) → loro_v1g
+  python scripts/85_loro.py --rot m1cv --build-meas            # F8-4: M1-C çapraz uydurmalı dönmeyle ölçüm hacimleri
+  python scripts/85_loro.py --groups --rot m1cv --system f84   # F8-4 sistemi, grup LORO → loro_v3g
+
+--rot m1cv: her çiftin dönmesi, o bölgeyi görmemiş kat modelinin en olası yönü (4a; results/faz8/m1cv_probs.csv, 88).
+Ölçüm hacimleri (satır 7) bu dönmeyle results/faz8/meas_m1cv/'de (Faz 5 dosyalarına dokunulmaz).
+--system f84 (satır 7): kabul τ Faz 6 kuralı (calib dışındakiler), q̂ diğer geliştirme bölgelerinden (çapraz S), filtre
+ayarı eğitim dışındakiler, κ diğer bütün geliştirme bölgelerinden (§4c).
 
 7 geliştirme bölgesi: eğitim 01, 04, 08, 09, 10 + calib 05, 11. Test bölgeleri (02, 03, 06) okunmaz (assert).
 Kat r (r dışarıda), Faz 6 tarifi r olmadan yeniden kurulur:
@@ -59,6 +66,7 @@ DEV = sorted(TRAIN + CALIB)
 OUT = Path("results/faz8")
 DOC = Path("docs/sonuclar/faz8")
 VERSION = "loro_v1"
+MEAS_M1CV = Path("results/faz8/meas_m1cv")
 GROUPS = [["01"], ["04"], ["05"], ["08", "09"], ["10"], ["11"]]          # F8-3a: split.yaml groups (huzhou3)
 
 
@@ -79,8 +87,8 @@ def cfgs():
     return h2, h3, h4
 
 
-def dev_rows(h3: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(çift, dönme) satırları (S'siz) + çift başına seçilen dönme (F8-1a)."""
+def dev_rows(h3: dict, rot_src: str = "f81a") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(çift, dönme) satırları (S'siz) + çift başına seçilen dönme (F8-1a ya da m1cv)."""
     pairs = pd.read_csv("data/pairs/pairs_v1.csv", dtype={"region": str, "tile_region": str}).set_index("pair_id")
     tr, ca = S61.load_split("train", pairs), S61.load_split("calib", pairs)
     d = pd.concat([tr, ca], ignore_index=True).join(pairs[["terrain", "agl_m"]], on="pair_id")
@@ -89,8 +97,37 @@ def dev_rows(h3: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
     rot_ca = dec[dec.row == "4a"].set_index("pair_id").rot
     t = tr.loc[tr.groupby("pair_id").n_inliers.idxmax()].set_index("pair_id").rot
     rot = pd.concat([t, rot_ca[rot_ca.index.isin(ca.pair_id)]])
+    if rot_src == "m1cv":
+        rot = m1cv_rot("pairs")
     assert rot.index.is_unique and set(rot.index) == set(d.pair_id)
     return d, rot
+
+
+def m1cv_rot(kind: str) -> pd.Series:
+    pr = pd.read_csv("results/faz8/m1cv_probs.csv", dtype={"region": str})
+    pr = pr[pr.kind == kind]
+    assert not TEST & set(pr.region)
+    return pd.Series(np.array([0, 90, 180, 270])[pr[["p0", "p90", "p180", "p270"]].to_numpy().argmax(1)],
+                     index=pr.pair_id.to_numpy(), name="rot")
+
+
+def build_meas(d: pd.DataFrame, rot: pd.Series, h2: dict, params: dict) -> int:
+    """71.measure ile aynı ölçüm, yeni dönmeyle; S: calib → bütün eğitim, eğitim t → eğitim \\ {t} (71 ile aynı)."""
+    S71 = _load("m4m71", "scripts/71_m4_measure.py")
+    S71.OUT = MEAS_M1CV
+    pairs = pd.read_csv("data/pairs/pairs_v1.csv", dtype={"region": str, "tile_region": str}).set_index("pair_id")
+    d = d.copy()
+    d["S"] = np.nan
+    for r in DEV:
+        m = d.region.eq(r).to_numpy()
+        d.loc[m, "S"] = score(d, [t for t in TRAIN if t != r], h2)[m]
+    f = frames(d, rot, DEV)
+    f = f[f.is_pos].reset_index(drop=True).drop(columns=["terrain"])          # measure pairs'tan ekler
+    S71.measure(f, pairs, params, verbose=False)
+    seq = MEAS_M1CV / "seq_stats.csv"
+    if not seq.exists():
+        seq.write_bytes(Path("results/faz5/m4/seq_stats.csv").read_bytes())
+    return 0
 
 
 def score(d: pd.DataFrame, fit_regions, h2: dict) -> np.ndarray:
@@ -147,29 +184,54 @@ def tune(regs: dict) -> F.FilterCfg:
     return replace(F.FilterCfg(), **dict(zip(keys, best, strict=True)))
 
 
-def m4_fold(out: list[str], d: pd.DataFrame, h2: dict, cal: C.Calibration, S_fold: pd.Series, params: dict) -> dict:
+def S_cross(d: pd.DataFrame, t: str, tr_r: list[str], h2: dict, S_fold: pd.Series) -> pd.Series:
+    """Bölge t'nin S'si: eğitim bölgesiyse eğitim \\ {dışarıdakiler, t}, değilse kat S'si."""
+    if t not in TRAIN:
+        return S_fold
+    m = d.region.eq(t).to_numpy()
+    return pd.Series(score(d, [u for u in tr_r if u != t], h2)[m],
+                     index=pd.MultiIndex.from_frame(d.loc[m, ["pair_id", "rot"]]))
+
+
+def qhat_dev(d: pd.DataFrame, rot: pd.Series, out: list[str], tau: float, h2: dict, h3: dict,
+             S_fold: pd.Series) -> float:
+    """§4c: q̂, dışarıdakiler hariç bütün geliştirme bölgelerinin kabul edilmiş pozitiflerinden (çapraz S)."""
+    tr_r = [t for t in TRAIN if t not in out]
+    rs = []
+    for x in [r for r in DEV if r not in out]:
+        Sx = S_cross(d, x, tr_r, h2, S_fold)
+        fx = frames(d.assign(S=Sx.reindex(pd.MultiIndex.from_frame(d[["pair_id", "rot"]])).to_numpy()), rot, [x])
+        s, e, sg, _, _ = S64.variants(fx, float(h3["system"]["sigma_floor_m"]))["6"]
+        p = fx.is_pos.to_numpy()
+        ok = C.accepted_scores(s[p], tau)
+        rs.append(e[p][ok] / sg[p][ok])
+    return C.radius_quantile(np.concatenate(rs), float(h3["beta"]))
+
+
+def m4_fold(out: list[str], d: pd.DataFrame, h2: dict, cal: C.Calibration, S_fold: pd.Series, params: dict,
+            system: str = "faz6") -> dict:
     tr_r = [t for t in TRAIN if t not in out]
     ca_r = [c for c in CALIB if c not in out]
-    regs_tune = {}
-    for t in tr_r:                                   # eğitim bölgesi t: S ← eğitim \ {r, t}
-        St = pd.Series(score(d, [u for u in tr_r if u != t], h2)[d.region.eq(t).to_numpy()],
-                       index=pd.MultiIndex.from_frame(d.loc[d.region.eq(t), ["pair_id", "rot"]]))
-        regs_tune[t] = region_meas(t, St, cal, params)
+    regs_tune = {t: region_meas(t, S_cross(d, t, tr_r, h2, S_fold), cal, params) for t in tr_r}
     t0 = time.time()
     cfg = tune(regs_tune)
-    df_k = pd.concat([S72.run(region_meas(c, S_fold, cal, params), cfg) for c in ca_r], ignore_index=True)
+    k_regs = ca_r if system == "faz6" else [r for r in DEV if r not in out]
+    df_k = pd.concat([S72.run(region_meas(c, S_cross(d, c, tr_r, h2, S_fold), cal, params), cfg) for c in k_regs],
+                     ignore_index=True)
     kappa = S72.kappa_for(df_k)
     df_r = pd.concat([S72.run(region_meas(r, S_fold, cal, params), cfg) for r in out], ignore_index=True)
-    out = S72.summarize(df_r, kappa)
-    out.pop("per_region")
-    out |= {"cfg": {k: getattr(cfg, k) for k in S72.GRID}, "kappa_regions": ca_r, "tune_regions": tr_r,
+    res = S72.summarize(df_r, kappa)
+    res.pop("per_region")
+    res |= {"cfg": {k: getattr(cfg, k) for k in S72.GRID}, "kappa_regions": k_regs, "tune_regions": tr_r,
+            "q": float(cal.q[0]), "tau": float(cal.tau),
             "tune_sec": round(time.time() - t0, 1)}
-    return out
+    return res
 
 
 # ---------------------------------------------------------------- katlar
 
-def fold(out: list[str], d: pd.DataFrame, rot: pd.Series, h2, h3, params, with_m4: bool) -> dict:
+def fold(out: list[str], d: pd.DataFrame, rot: pd.Series, h2, h3, params, with_m4: bool,
+         system: str = "faz6", rot_src: str = "f81a") -> dict:
     tr_r = [t for t in TRAIN if t not in out]
     ca_r = [c for c in CALIB if c not in out]
     d = d.copy()
@@ -178,11 +240,15 @@ def fold(out: list[str], d: pd.DataFrame, rot: pd.Series, h2, h3, params, with_m
     cal_f, ev_f = frames(d, rot, ca_r), frames(d, rot, out)
     m3 = S64.run_pair(cal_f, ev_f, h3)
     res = {"region": key(out), "terrain": "/".join(sorted(ev_f.terrain.unique())),
-           "rot_source": "M1-C 4a" if set(out) <= set(CALIB) else "satır 2",
+           "rot_source": ("M1-C 4a (çapraz)" if rot_src == "m1cv" else
+                          "M1-C 4a" if set(out) <= set(CALIB) else "satır 2"),
            "n_pos": int(ev_f.is_pos.sum()), "n_neg": int((~ev_f.is_pos).sum()), "S_regions": tr_r,
            "cal_regions": ca_r, "m3": m3}
     if with_m4:
-        res["m4"] = m4_fold(out, d, h2, calibration(cal_f, h3), S_fold, params)
+        cal = calibration(cal_f, h3)
+        if system == "f84":                               # τ Faz 6 kuralı, q̂ diğer geliştirme bölgelerinden (§4c)
+            cal = C.Calibration(tau=cal.tau, q=np.array([qhat_dev(d, rot, out, cal.tau, h2, h3, S_fold)]))
+        res["m4"] = m4_fold(out, d, h2, cal, S_fold, params, system)
     return res
 
 
@@ -293,24 +359,34 @@ def main() -> int:
     ap.add_argument("--only", nargs="*", help="yalnız bu katlar")
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--groups", action="store_true", help="grup katları (08+09 birlikte, F8-3a)")
+    ap.add_argument("--rot", choices=["f81a", "m1cv"], default="f81a")
+    ap.add_argument("--system", choices=["faz6", "f84"], default="faz6")
+    ap.add_argument("--build-meas", action="store_true")
     a = ap.parse_args()
     global VERSION
-    VERSION = VERSION + ("g" if a.groups else "")
+    if a.system == "f84" and a.rot != "m1cv":
+        sys.exit("--system f84 için --rot m1cv gerekli (F8-4)")
+    VERSION = ("loro_v3" if a.system == "f84" else VERSION) + ("g" if a.groups else "")
+    if a.rot == "m1cv":
+        S72.OUT = MEAS_M1CV
     h2, h3, h4 = cfgs()
     params = json.loads(Path("results/faz4/m3/m3_params_h3_v1.json").read_text(encoding="utf-8"))
-    d, rot = dev_rows(h3)
+    d, rot = dev_rows(h3, a.rot)
+    if a.build_meas:
+        return build_meas(d, rot, h2, params)
     global WORKERS
     WORKERS = a.workers
     if a.check:
         return check(d, rot, h2, h3, h4, params)
-    res = {"version": VERSION, "system": {"h2": h2["version"], "h3": h3["version"], "m1_model": h3["system"]["m1_model"]},
+    res = {"version": VERSION, "system": {"h2": h2["version"], "h3": h3["version"], "rot": a.rot, "m4": a.system,
+                                          "m1_model": h3["system"]["m1_model"] if a.rot == "f81a" else "m1cv (88)"},
            "folds": {}}
     for out in fold_list(a.groups):
         r = key(out)
         if a.only and r not in a.only:
             continue
         t0 = time.time()
-        res["folds"][r] = fold(out, d, rot, h2, h3, params, not a.no_m4)
+        res["folds"][r] = fold(out, d, rot, h2, h3, params, not a.no_m4, a.system, a.rot)
         v = res["folds"][r]["m3"]["6"]
         m4 = res["folds"][r].get("m4")
         print(f"kat {r}: FAR-neg {v['far_neg']:.3f}, kapsama {v['coverage']:.3f}, zor {v['coverage_hard']:.3f}"
