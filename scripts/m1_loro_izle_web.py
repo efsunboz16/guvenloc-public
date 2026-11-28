@@ -18,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "logs/m1c_loro.log"
 RES = ROOT / "results/faz8/m1c_loro.json"
+TRAP_LOG = ROOT / "logs/trap.log"
+TRAP = re.compile(r"kare (\d+)/(\d+) \| \d+ dosya \| ([\d.]+) s/dosya \| kalan ≈ ([\d.]+ \S+)")
 FOLDS = ["01", "04", "05", "08", "09", "10", "11"]
 EPOCHS, FIXED = 12, 9
 START = re.compile(r"deney \S+_loro(\d\d) başlıyor")
@@ -39,6 +41,21 @@ def gpu() -> dict:
 
 def running() -> bool:
     return subprocess.run(["pgrep", "-f", "m1c_loro_zincir.sh"], capture_output=True, check=False).returncode == 0
+
+
+def trap_state() -> dict:
+    """Faz 8 §4b tuzak hattı (logs/trap_zincir.sh): önbellek ilerlemesi ve sonraki adımlar."""
+    if not TRAP_LOG.exists():
+        return {"status": "yok"}
+    text = TRAP_LOG.read_text(encoding="utf-8", errors="replace")
+    m = list(TRAP.finditer(text))
+    alive = subprocess.run(["pgrep", "-f", "trap_zincir.sh"], capture_output=True, check=False).returncode == 0
+    st = {"status": "bitti" if "TRAP_BITTI" in text else ("çalışıyor" if alive else "durdu"),
+          "step": "öznitelikler" if "bitti:" in text else "önbellek"}
+    if m:
+        x = m[-1]
+        st |= {"done": int(x.group(1)), "total": int(x.group(2)), "s_per_file": float(x.group(3)), "left": x.group(4)}
+    return st
 
 
 def state() -> dict:
@@ -72,7 +89,7 @@ def state() -> dict:
     return {"folds": folds, "order": FOLDS, "current": current, "running": alive, "finished": "M1_LORO_BITTI" in text,
             "eta_s": eta, "per_epoch_s": per_epoch, "gpu": gpu(), "now": time.strftime("%H:%M:%S"),
             "log_tail": text.splitlines()[-6:], "epochs": EPOCHS, "fixed": FIXED,
-            "json_exists": RES.exists()}
+            "json_exists": RES.exists(), "trap": trap_state()}
 
 
 PAGE = r"""<!doctype html><html lang="tr"><head><meta charset="utf-8">
@@ -135,6 +152,7 @@ async function tick(){
    <div class="kpi">katlar<b>${done} / ${F.length}</b><div class="bar"><i style="width:${100*done/F.length}%"></i></div></div>
    <div class="kpi">epoch (toplam)<b>${epDone} / ${epAll}</b><div class="bar"><i style="width:${100*epDone/epAll}%"></i></div></div>
    <div class="kpi">kalan süre (tahmini)<b>${hms(s.eta_s)}</b><span class="mut">${s.per_epoch_s?Math.round(s.per_epoch_s)+' s/epoch':''}</span></div>
+   <div class="kpi">tuzak hattı (§4b)<b>${s.trap.status}</b><span class="mut">${s.trap.total?s.trap.step+' · '+s.trap.done+' / '+s.trap.total+' kare · kalan ≈ '+s.trap.left:''}</span>${s.trap.total?`<div class="bar"><i style="width:${100*s.trap.done/s.trap.total}%;background:${css('--b')}"></i></div>`:''}</div>
    <div class="kpi">GPU<b>${g.util??'–'}%</b><span class="mut">${g.mem?(g.mem/1024).toFixed(1)+' / '+(g.total/1024).toFixed(0)+' GB · '+g.temp+' °C':''}</span></div>`;
   document.getElementById('tbl').innerHTML='<tr><th>dışarıdaki bölge</th><th>durum</th><th>epoch</th><th>0° medyan hata</th><th>≤ 10°</th><th>≤ 45°</th><th>12 açı medyan</th><th>n</th></tr>'+
    F.map(([k,f])=>{const r=f.result,last=f.epochs[f.epochs.length-1];return `<tr><td>${k}</td><td><span class="tag ${f.status}">${f.status}</span></td><td>${f.epochs.length} / ${s.epochs}</td>
