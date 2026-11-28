@@ -2,6 +2,7 @@
 
   python scripts/87_trap_loro.py --m1        # calib tuzak karolarında M1-C 4a dönmesi (GPU, bir kez)
   python scripts/87_trap_loro.py             # 7 kat × 4 değişken → results/faz8/loro_v2_m3.json + docs/sonuclar/faz8/loro_v2_m3.md
+  python scripts/87_trap_loro.py --groups    # 6 grup katı (08+09 birlikte; F8-3a) → loro_v2g_m3
 
 Değişkenler (satır 6; konum hacim tepesi, σ̂ = spread_m, S = h2_v3 ailesi):
   A  τ Faz 6 (calib \\ {r} negatifleri),  q̂ calib \\ {r}          = loro_v1 satır 6 (birebir denetlenir)
@@ -90,11 +91,28 @@ def arrays(f: pd.DataFrame, floor: float):
     return s, e, sg, f.is_pos.to_numpy()
 
 
-def evaluate(tau: float, q: float, f: pd.DataFrame, floor: float) -> dict:
+def evaluate(tau, q: float, f: pd.DataFrame, floor: float) -> dict:
+    """tau: sayı ya da {bölge: τ} (grup katında her dışarıdaki bölge kendi tuzak τ'su ile)."""
     s, e, sg, pos = arrays(f, floor)
-    cal = C.Calibration(tau=tau, q=np.array([q]))
-    r = C.evaluate(cal, s, pos, e, sg)
-    acc = cal.accept(s, sg)
+    if isinstance(tau, dict):
+        trow = f.region.map(tau).to_numpy(float)
+        r = {}
+        acc = np.isfinite(s) & (s > trow) & math.isfinite(q)
+        ap = acc & pos
+        rad = q * sg
+        cov = e[ap] <= rad[ap]
+        hard = sg[ap] >= np.quantile(sg[ap], 0.75) if ap.sum() else np.zeros(0, bool)
+        r = {"far_neg": float(acc[~pos].mean()), "n_neg": int((~pos).sum()), "k_neg_acc": int(acc[~pos].sum()),
+             "accept_pos": float(acc[pos].mean()), "n_pos_acc": int(ap.sum()),
+             "coverage": float(cov.mean()) if ap.sum() else math.nan, "k_cov": int(cov.sum()),
+             "coverage_hard": float(cov[hard].mean()) if hard.sum() else math.nan, "n_hard": int(hard.sum()),
+             "k_cov_hard": int(cov[hard].sum()), "radius_mean_m": float(rad[ap].mean()) if ap.sum() else math.nan,
+             "radius_median_m": float(np.median(rad[ap])) if ap.sum() else math.nan}
+        tau = {k: float(v) for k, v in tau.items()}
+    else:
+        cal = C.Calibration(tau=tau, q=np.array([q]))
+        r = C.evaluate(cal, s, pos, e, sg)
+        acc = cal.accept(s, sg)
     r["succ25"] = float((acc & pos & (np.nan_to_num(e, nan=np.inf) <= 25))[pos].mean())
     r["k_succ25"] = int((acc & pos & (np.nan_to_num(e, nan=np.inf) <= 25)).sum())
     r["far_neg_cp"] = S64.cp(r["k_neg_acc"], r["n_neg"])
@@ -103,15 +121,16 @@ def evaluate(tau: float, q: float, f: pd.DataFrame, floor: float) -> dict:
     return r
 
 
-def fold(r: str, d, rot, t, trot, h2, h3) -> dict:
+def fold(out: list[str], d, rot, t, trot, h2, h3) -> dict:
     a, b, floor = float(h3["alpha"]), float(h3["beta"]), float(h3["system"]["sigma_floor_m"])
-    tr_r, ca_r, dev_r = [x for x in TRAIN if x != r], [x for x in CALIB if x != r], [x for x in DEV if x != r]
+    tr_r, ca_r = [x for x in TRAIN if x not in out], [x for x in CALIB if x not in out]
+    dev_r = [x for x in DEV if x not in out]
     feats = h2["score_model"]["features"]
     fit = lambda regs: S64.fit_S(d[d.region.isin(regs)], h2)
     sm_r = fit(tr_r)
-    S_eval = {"features": feats, r: sm_r} | {c: sm_r for c in ca_r}               # r ve calib: eğitim \ {r}
+    S_eval = {"features": feats} | {x: sm_r for x in [*out, *ca_r]}               # dışarıdakiler ve calib: eğitim \ {r}
     S_cross = {"features": feats} | {x: (fit([u for u in tr_r if u != x]) if x in TRAIN else sm_r) for x in dev_r}
-    ev = scored_frames(d, rot, [r], S_eval)
+    ev = scored_frames(d, rot, out, S_eval)
     cal_f = scored_frames(d, rot, ca_r, S_eval)
     s_c, e_c, sg_c, p_c = arrays(cal_f, floor)
     tau_faz6 = C.reject_threshold(s_c[~p_c], a)
@@ -124,8 +143,8 @@ def fold(r: str, d, rot, t, trot, h2, h3) -> dict:
         return C.reject_threshold(sx, a), len(sx), "tuzak"
 
     # tuzak τ'su bölgenin kendi S'siyle: r ve calib → eğitim \ {r}; eğitim bölgesi t → eğitim \ {r, t}
-    taus = {"faz6": {x: (tau_faz6, 0, "faz6") for x in [r, *dev_r]},
-            "trap": {x: trap_tau(x, S_eval if x in (r, *ca_r) else S_cross) for x in [r, *dev_r]}}
+    taus = {"faz6": {x: (tau_faz6, 0, "faz6") for x in [*out, *dev_r]},
+            "trap": {x: trap_tau(x, S_eval if x in (*out, *ca_r) else S_cross) for x in [*out, *dev_r]}}
 
     def qhat(tau_src: str, q_src: str) -> float:
         if q_src == "calib":
@@ -147,10 +166,12 @@ def fold(r: str, d, rot, t, trot, h2, h3) -> dict:
             rs.append(ex[px][ok] / gx[px][ok])
         return C.radius_quantile(np.concatenate(rs), b)
 
-    res = {"region": r, "terrain": str(ev.terrain.iloc[0]), "n_trap": taus["trap"][r][1],
-           "tau_src_r": taus["trap"][r][2], "variants": {}}
+    res = {"region": L85.key(out), "terrain": "/".join(sorted(ev.terrain.unique())),
+           "n_trap": sum(taus["trap"][x][1] for x in out),
+           "tau_src_r": "/".join(sorted({taus["trap"][x][2] for x in out})), "variants": {}}
     for k, (ts, qs) in VARIANTS.items():
-        res["variants"][k] = evaluate(taus[ts][r][0], qhat(ts, qs), ev, floor)
+        tau = taus[ts][out[0]][0] if len(out) == 1 else {x: taus[ts][x][0] for x in out}
+        res["variants"][k] = evaluate(tau, qhat(ts, qs), ev, floor)
     return res
 
 
@@ -159,31 +180,38 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--m1", action="store_true")
+    ap.add_argument("--groups", action="store_true", help="grup katları (08+09 birlikte, F8-3a)")
     a = ap.parse_args()
+    global VERSION
+    VERSION = "loro_v2g_m3" if a.groups else VERSION
+    ref = "loro_v1g.json" if a.groups else "loro_v1.json"
     h2, h3, _ = L85.cfgs()
     if a.m1:
         return m1_trap_rot(h3)
     d, rot = L85.dev_rows(h3)
     t, trot = trap_rows()
-    loro1 = json.loads((OUT / "loro_v1.json").read_text(encoding="utf-8"))["folds"]
+    loro1 = json.loads((OUT / ref).read_text(encoding="utf-8"))["folds"]
     res = {}
-    for r in DEV:
-        res[r] = fold(r, d, rot, t, trot, h2, h3)
+    folds = L85.fold_list(a.groups)
+    keys = [L85.key(o) for o in folds]
+    for out in folds:
+        r = L85.key(out)
+        res[r] = fold(out, d, rot, t, trot, h2, h3)
         A, old = res[r]["variants"]["A"], loro1[r]["m3"]["6"]
         for m in ("far_neg", "coverage", "coverage_hard"):     # A = loro_v1 satır 6
             assert math.isclose(A[m], old[m], rel_tol=1e-12) or (math.isnan(A[m]) and math.isnan(old[m])), (r, m)
         print(f"kat {r}: " + "; ".join(f"{k} FAR {v['far_neg']:.3f} kaps {v['coverage']:.3f} b@25 {v['succ25']:.3f}"
                                        for k, v in res[r]["variants"].items()), flush=True)
     alpha = float(h3["alpha"])
-    n_pos = {r: loro1[r]["n_pos"] for r in DEV}
+    n_pos = {r: loro1[r]["n_pos"] for r in keys}
     summ = {}
     for k in VARIANTS:
-        far = {r: res[r]["variants"][k]["far_neg"] for r in DEV}
+        far = {r: res[r]["variants"][k]["far_neg"] for r in keys}
         summ[k] = {"far_mean_abs_dev": float(np.mean([abs(v - alpha) for v in far.values()])),
                    "far_max": max(far.values()), "far_max_region": max(far, key=far.get),
-                   "succ25_pooled": sum(res[r]["variants"][k]["k_succ25"] for r in DEV) / sum(n_pos.values()),
-                   "coverage_min": min(res[r]["variants"][k]["coverage"] for r in DEV),
-                   "coverage_mean": float(np.mean([res[r]["variants"][k]["coverage"] for r in DEV]))}
+                   "succ25_pooled": sum(res[r]["variants"][k]["k_succ25"] for r in keys) / sum(n_pos.values()),
+                   "coverage_min": min(res[r]["variants"][k]["coverage"] for r in keys),
+                   "coverage_mean": float(np.mean([res[r]["variants"][k]["coverage"] for r in keys]))}
     A, D = summ["A"], summ["D"]
     sel = {"lower_mean_abs_dev": D["far_mean_abs_dev"] < A["far_mean_abs_dev"], "lower_max": D["far_max"] < A["far_max"],
            "succ25_rel_drop": 1 - D["succ25_pooled"] / A["succ25_pooled"]}
