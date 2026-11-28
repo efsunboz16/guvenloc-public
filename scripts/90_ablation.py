@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from guvenloc import metrics as M
 from guvenloc import stats as ST
-from guvenloc.m3_conformal import accepted_scores, volume_usable
+from guvenloc.m3_conformal import Calibration, volume_usable
 
 
 def _load(name, file):
@@ -67,11 +67,11 @@ def build(split: str, src: Path, h2v: dict, h3p: dict, filt: pd.DataFrame, model
                          "block": a4.block.to_numpy(), "terrain": meta.terrain.to_numpy(),
                          "agl_m": meta.agl_m.to_numpy(), "gt_heading": meta.gt_heading.to_numpy(),
                          "region": a4.region.to_numpy()})
-    out.append(base.assign(row="5", accept=base.score >= h2v["rows"]["5a"]["tau"]))
-    sig = np.maximum(a4.spread_m.fillna(50.0).to_numpy(float), h3p["sigma_floor_m"])
     usable = volume_usable(a4.x, a4.y, a4.theta, a4.mass)
-    accepted = usable & accepted_scores(base.score, h3p["tau"])
-    out.append(base.assign(row="6", accept=accepted, radius_m=h3p["q"][0] * sig))
+    out.append(base.assign(row="5", accept=usable & (base.score >= h2v["rows"]["5a"]["tau"]).to_numpy()))
+    sig = np.maximum(a4.spread_m.fillna(50.0).to_numpy(float), h3p["sigma_floor_m"])
+    cal = Calibration.from_params(h3p)
+    out.append(base.assign(row="6", accept=usable & cal.accept(base.score, sig), radius_m=cal.radius(sig)))
     f = filt.copy()
     f["pair_id"] = f.region + "_" + f.num.map("{:04d}".format) + "_pos"
     fm = pairs.loc[f.pair_id]

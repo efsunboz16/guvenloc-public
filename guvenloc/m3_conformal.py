@@ -12,6 +12,9 @@ Kapsama garantisi kabul koşulludur: P(‖gt − x̂‖ ≤ q̂σ̂ | pozitif, k
 Mondrian (4F): q̂ her σ̂ diliminde ayrı; dilim sınırları kalibrasyonun kabul edilmiş pozitiflerinin σ̂
 yüzdeliklerinden, grup başına n < min_group ise dilim sayısı azaltılır. `sigma` yerine sabit 1 verilirse
 standart (σ̂ ile ölçeklenmemiş, sabit yarıçaplı) split conformal elde edilir.
+
+q̂ = +∞ olan grupta (kalibrasyonda yeterli kabul edilmiş pozitif yok) sonlu bir güven bölgesi yoktur: o gruptaki
+çiftler S > τ olsa bile reddedilir (sonsuz yarıçaplı kabul yok). Parametre dosyalarında +∞ JSON `null` olarak yazılır.
 """
 from __future__ import annotations
 
@@ -70,12 +73,30 @@ class Calibration:
     def group(self, sigma: np.ndarray) -> np.ndarray:
         return np.searchsorted(self.edges, np.asarray(sigma, float), side="right")
 
-    def accept(self, scores: np.ndarray) -> np.ndarray:
-        return accepted_scores(scores, self.tau)
+    def accept(self, scores: np.ndarray, sigma: np.ndarray) -> np.ndarray:
+        """S > τ ve σ̂'nın grubunda sonlu q̂ (sonsuz yarıçaplı kabul yok)."""
+        return accepted_scores(scores, self.tau) & np.isfinite(self.q[self.group(sigma)])
 
     def radius(self, sigma: np.ndarray) -> np.ndarray:
         sigma = np.asarray(sigma, float)
         return self.q[self.group(sigma)] * sigma
+
+    def to_params(self) -> dict:
+        """JSON'a yazılabilir alanlar (+∞ → None; JSON standardında Infinity yok)."""
+        return {"tau": self.tau, "q": q_to_json(self.q), "edges": self.edges.tolist(), "n_neg": self.n_neg,
+                "n_pos_acc": np.asarray(self.n_pos_acc).tolist()}
+
+    @classmethod
+    def from_params(cls, p: dict) -> Calibration:
+        return cls(tau=float(p["tau"]), q=q_from_json(p["q"]), edges=np.asarray(p.get("edges", []), float))
+
+
+def q_to_json(q) -> list:
+    return [float(v) if math.isfinite(v) else None for v in np.asarray(q, float)]
+
+
+def q_from_json(q) -> np.ndarray:
+    return np.array([math.inf if v is None else float(v) for v in q], float)
 
 
 def fit(neg_scores, pos_scores, pos_err, pos_sigma, alpha: float, beta: float,
@@ -98,7 +119,7 @@ def evaluate(cal: Calibration, scores, is_pos, err, sigma, hard_frac: float = 0.
     scores, is_pos = np.asarray(scores, float), np.asarray(is_pos, bool)
     err, sigma = np.asarray(err, float), np.asarray(sigma, float)
     hb = sigma if hard_by is None else np.asarray(hard_by, float)
-    acc = cal.accept(scores)
+    acc = cal.accept(scores, sigma)
     ap = acc & is_pos
     rad = cal.radius(sigma)
     cov = err[ap] <= rad[ap]

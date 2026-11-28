@@ -73,8 +73,7 @@ def tile_px_to_latlon(x: float, y: float, tile_lat: float, tile_lon: float, tile
 class Localizer:
     def __init__(self, params: dict, matcher=None, n_matches: int = 10_000):
         self.p = params
-        self.cal = Calibration(tau=float(params["tau"]), q=np.asarray(params["q"], float),
-                               edges=np.asarray(params.get("edges", []), float))
+        self.cal = Calibration.from_params(params)
         self.score_model = {k: np.asarray(params["score_model"][k], float) for k in ("w", "mu", "sd")}
         self.features = list(params["score_model"]["features"])
         self.vcfg = V.VolumeCfg(**params["volume_cfg"])
@@ -96,12 +95,12 @@ class Localizer:
         sig = max(SPREAD_NAN_M if not np.isfinite(f["spread_m"]) else float(f["spread_m"]),
                   float(self.p["sigma_floor_m"]))
         x, y, theta = float(f["x"]), float(f["y"]), float(f["theta"])
-        usable = volume_usable(x, y, theta, f.get("mass", 1.0))
+        usable = volume_usable(x, y, theta, f["mass"])
         ll = None
         if geo is not None and np.isfinite(x) and np.isfinite(y):
             ll = tile_px_to_latlon(x, y, geo["tile_lat"], geo["tile_lon"], geo["tile_size_m"], geo["tile_px"])
         return Decision(xy=(x, y), latlon=ll, theta=theta, sigma_hat=sig, score=s,
-                        accept=bool(usable and self.cal.accept(s)),
+                        accept=bool(usable and self.cal.accept([s], [sig])[0]),
                         radius_m=float(self.cal.radius(np.array([sig]))[0]), rot=int(rot),
                         n_inliers=int(f["n_inliers"]))
 

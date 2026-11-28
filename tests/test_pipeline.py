@@ -33,7 +33,8 @@ def _rows(n=50, seed=0):
     df = pd.DataFrame({"support": rng.gamma(2, 50, n), "sum_c": rng.gamma(3, 500, n), "support_frac": rng.random(n),
                        "rho": rng.random(n) * 3, "spread_m": rng.gamma(2, 5, n), "entropy_bits": rng.random(n) * 8,
                        "frac_dropped": rng.random(n) * 0.2, "n_inliers": rng.integers(0, 2000, n),
-                       "x": rng.random(n) * 1000, "y": rng.random(n) * 1000, "theta": rng.random(n) * 360})
+                       "x": rng.random(n) * 1000, "y": rng.random(n) * 1000, "theta": rng.random(n) * 360,
+                       "mass": rng.gamma(2, 50, n)})
     if n > 3:
         df.loc[3, "spread_m"] = np.nan
     return df
@@ -88,3 +89,16 @@ def test_decide_rejects_empty_volume_above_threshold():
     assert f["mass"] == 0 and np.isnan(d.xy).all()
     assert d.score > loc.cal.tau
     assert not d.accept
+
+
+def test_decide_rejects_infinite_radius_group():
+    """q̂ = ∞ olan σ̂ grubunda S > τ olsa da kabul yok; sonlu grupta kabul S > τ ile."""
+    params = {"tau": 0.0, "q": [3.0, None], "edges": [10.0], "sigma_floor_m": 2.0, "entropy_fill": 8.0,
+              "volume_cfg": {}, "score_model": {"features": FEATS, "w": [5.0] + [0.0] * len(FEATS),
+                                                "mu": [0.0] * len(FEATS), "sd": [1.0] * len(FEATS)}}
+    loc = P.Localizer(params)
+    f = _rows(1).to_dict("records")[0]
+    d_small = loc.decide(f | {"spread_m": 5.0}, 0, 1.0)
+    d_large = loc.decide(f | {"spread_m": 20.0}, 0, 1.0)
+    assert d_small.score > 0 and d_small.accept and math.isclose(d_small.radius_m, 15.0)
+    assert d_large.score > 0 and not d_large.accept and math.isinf(d_large.radius_m)

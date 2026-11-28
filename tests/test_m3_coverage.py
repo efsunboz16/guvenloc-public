@@ -68,3 +68,15 @@ def test_mondrian_no_accepted_positives():
     assert cal.edges.size == 0
     np.testing.assert_array_equal(cal.n_pos_acc, [0])
     np.testing.assert_array_equal(cal.q, [np.inf])
+
+
+def test_infinite_q_group_rejects_and_json_has_no_infinity():
+    import json
+    cal = C.Calibration(tau=0.0, q=np.array([2.0, np.inf]), edges=np.array([5.0]))
+    np.testing.assert_array_equal(cal.accept([1.0, 1.0, -1.0], [1.0, 9.0, 1.0]), [True, False, False])
+    p = cal.to_params()
+    text = json.dumps(p, allow_nan=False)                        # Infinity/NaN yazılırsa ValueError
+    assert p["q"] == [2.0, None]
+    back = C.Calibration.from_params(json.loads(text))
+    np.testing.assert_array_equal(back.q, cal.q)
+    np.testing.assert_array_equal(back.edges, cal.edges)

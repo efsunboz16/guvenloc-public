@@ -85,10 +85,10 @@ def run_pair(fit_d: pd.DataFrame, ev_d: pd.DataFrame, h3: dict) -> dict:
         cal = C.fit(s[~pf], s[pf], e[pf], sg[pf], a, b, mondrian_bins=mb)
         s2, e2, sg2, hb2, _ = ve[row]
         r = C.evaluate(cal, s2, pe, e2, sg2, hard_by=hb2)
-        r.update({"tau": cal.tau, "q": cal.q.tolist(), "edges": cal.edges.tolist(),
+        r.update({"tau": cal.tau, "q": C.q_to_json(cal.q), "edges": cal.edges.tolist(),
                   "far_neg_cp": cp(r["k_neg_acc"], r["n_neg"]), "coverage_cp": cp(r["k_cov"], r["n_pos_acc"]),
                   "coverage_hard_cp": cp(r["k_cov_hard"], r["n_hard"])})
-        acc = cal.accept(s2)
+        acc = cal.accept(s2, sg2)
         r["terrain"] = {t: {"far_neg": float(acc[(~pe) & m].mean()) if ((~pe) & m).sum() else np.nan,
                             "coverage": float((e2 <= cal.radius(sg2))[acc & pe & m].mean())
                             if (acc & pe & m).sum() else np.nan, "n_pos_acc": int((acc & pe & m).sum())}

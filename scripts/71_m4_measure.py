@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from guvenloc import m2_volume as V
 from guvenloc.cache import pair_file
-from guvenloc.m3_conformal import accepted_scores, volume_usable
+from guvenloc.m3_conformal import Calibration, volume_usable
 from guvenloc.matcher import MatchSet
 
 
@@ -79,8 +79,9 @@ def measure(d: pd.DataFrame, pairs: pd.DataFrame, params: dict, verbose: bool) -
     d = d.drop(columns=[c for c in ("tile_size_m", "tile_px", "gt_x", "gt_y", "label") if c in d]).join(
         pairs[["drone_path", "tile_lat", "tile_lon", "tile_size_m", "tile_px", "scale_s", "gt_x", "gt_y",
                "drone_lat", "drone_lon", "drone_m_per_px", "gt_heading", "terrain"]], on="pair_id")
-    d["accept"] = volume_usable(d.x, d.y, d.theta, d.mass) & accepted_scores(d.S, params["tau"])
     d["sigma_hat"] = np.maximum(d.spread_m.fillna(50.0), params["sigma_floor_m"])
+    d["accept"] = (volume_usable(d.x, d.y, d.theta, d.mass)
+                   & Calibration.from_params(params).accept(d.S, d.sigma_hat))
     d["num"] = d.pair_id.str.split("_").str[1].astype(int)
     vcfg = V.VolumeCfg(**params["volume_cfg"])
     OUT.mkdir(parents=True, exist_ok=True)

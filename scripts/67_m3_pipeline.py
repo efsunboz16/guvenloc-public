@@ -70,8 +70,7 @@ def export(h2, h3, pairs) -> dict:
               "alpha": h3["alpha"], "beta": h3["beta"], "calibration_regions": h3["calibration_regions"],
               "score_model": {"features": h2["score_model"]["features"], "w": model["w"].tolist(),
                               "mu": model["mu"].tolist(), "sd": model["sd"].tolist()},
-              "entropy_fill": ent_fill, "tau": cal.tau, "q": cal.q.tolist(), "edges": cal.edges.tolist(),
-              "n_neg": cal.n_neg, "n_pos_acc": cal.n_pos_acc.tolist(),
+              "entropy_fill": ent_fill, **cal.to_params(),
               "sigma_floor_m": float(h3["system"]["sigma_floor_m"]), "ransac_px": 5.0,
               "volume_cfg": mcfg | {"sigma_scale": float(base["romav2"]["sigma_scale"])},
               "romav2": {"setting": base["romav2"]["setting_cache"], "n_matches": int(base["romav2"]["n_matches"]),
@@ -81,7 +80,9 @@ def export(h2, h3, pairs) -> dict:
     dS = np.abs(np.array([x.score for x in dec]) - d.S.to_numpy(float))
     fin = np.isfinite(d.entropy_bits.to_numpy())
     params["check"] = {"max_abs_dS": float(dS.max()), "n_entropy_nan": int((~fin).sum()),
-                       "accept_agree": float(np.mean([x.accept for x in dec] == cal.accept(s))),
+                       "accept_agree": float(np.mean(np.array([x.accept for x in dec])
+                                                     == (C.volume_usable(d.x, d.y, d.theta, d.mass)
+                                                         & cal.accept(s, sig)))),
                        "radius_agree": float(np.mean(np.isclose([x.radius_m for x in dec], cal.radius(sig))))}
     print("denetim (çevrimdışı satırlar → Localizer.decide):", params["check"])
     OUT.mkdir(parents=True, exist_ok=True)

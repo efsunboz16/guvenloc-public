@@ -29,6 +29,7 @@ from scipy import stats as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from guvenloc import m4_filter as F
 from guvenloc import stats as ST
+from guvenloc.m3_conformal import Calibration
 from guvenloc.metrics import log_run
 
 OUT = Path("results/faz5/m4")
@@ -75,7 +76,7 @@ def load_region(rid: str, params: dict, final: bool = False) -> dict:
             mv = (good[-1][0], good[-1][1], 0.0)
         mot.append(mv)
     return {"d": d, "meas": meas, "single": np.array(single), "gt": np.column_stack([ge, gn]), "motion": mot,
-            "q": float(params["q"][0])}
+            "q": float(Calibration.from_params(params).q[0])}
 
 
 def run(R: dict, cfg: F.FilterCfg, mode: str = "7", gamma: float = 0.0, snaps: dict | None = None) -> pd.DataFrame:
