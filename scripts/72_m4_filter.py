@@ -29,7 +29,7 @@ from scipy import stats as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from guvenloc import m4_filter as F
 from guvenloc import stats as ST
-from guvenloc.m3_conformal import Calibration
+from guvenloc.m3_conformal import Calibration, volume_usable
 from guvenloc.metrics import log_run
 
 OUT = Path("results/faz5/m4")
@@ -255,18 +255,33 @@ def gamma_sweep(params: dict, h4: dict) -> int:
     return 0
 
 
-def final(params: dict, h4: dict, rehearse: bool = False) -> int:
+def final(params: dict, h4: dict, rehearse: bool = False, v2: bool = False) -> int:
     """H4 TEST (02, 03, 06): tune.json ayarı, tohum 0, κ (F5-5) ve γ (F5-7) sabit; yeniden ayar yok.
-    rehearse: aynı kod calib bölgelerinde, koruyucusuz, results/faz6/rehearsal/ (kod doğrulaması)."""
+    rehearse: aynı kod calib bölgelerinde, koruyucusuz, results/faz6/rehearsal/ (kod doğrulaması).
+    v2 (Faz 8, F8-6): ayar/κ/γ results/faz8/params_v2/filter_h4_v2.json; ölçümler results/faz8/meas_test_v2
+    (prova: meas_m1cv, calib); kabul h3_v2 ana satırıyla yeniden hesaplanır; çıktı results/faz8/{final,rehearsal}."""
     from guvenloc import final_guard
+    version = "v2" if v2 else "v1"
     if not rehearse:
-        final_guard.check("72_h4")
-    cfg = F.FilterCfg(**json.loads((OUT / "tune.json").read_text(encoding="utf-8"))["selected"])
-    kappa = json.loads((OUT / "h4_dry.json").read_text(encoding="utf-8"))["7"]["pooled_in_sample"]["kappa"]
-    gamma = float(json.loads((OUT / "gamma.json").read_text(encoding="utf-8"))["selected"])
+        final_guard.check("72_h4", version)
+    if v2:
+        fp = json.loads(Path(h4["params"]).read_text(encoding="utf-8"))
+        cfg, kappa, gamma = F.FilterCfg(**fp["selected"]), float(fp["kappa"]), float(fp["gamma_m"])
+        global OUT
+        OUT = Path("results/faz8/meas_m1cv" if rehearse else "results/faz8/meas_test_v2")
+    else:
+        cfg = F.FilterCfg(**json.loads((OUT / "tune.json").read_text(encoding="utf-8"))["selected"])
+        kappa = json.loads((OUT / "h4_dry.json").read_text(encoding="utf-8"))["7"]["pooled_in_sample"]["kappa"]
+        gamma = float(json.loads((OUT / "gamma.json").read_text(encoding="utf-8"))["selected"])
     regs = {r: load_region(r, params, final=True)
             for r in (h4["calibration_regions"] if rehearse else sorted(TEST))}
-    fo = Path("results/faz6/rehearsal" if rehearse else "results/faz6/final")
+    if v2:
+        cal = Calibration.from_params(params)
+        for R in regs.values():
+            d = R["d"]
+            d["accept"] = volume_usable(d.x, d.y, d.theta, d.mass) & cal.accept(d.S, d.sigma_hat)
+    fo = (Path("results/faz8/rehearsal" if rehearse else "results/faz8/final") if v2 else
+          Path("results/faz6/rehearsal" if rehearse else "results/faz6/final"))
     fo.mkdir(parents=True, exist_ok=True)
     crit = h4["criteria"]
     res = {}
@@ -282,8 +297,10 @@ def final(params: dict, h4: dict, rehearse: bool = False) -> int:
              "i": v["reduction"] >= crit["median_reduction_min"] and v["wilcoxon_p"] < crit["wilcoxon_p_max"],
              "ii": v["coverage7"] >= crit["coverage_min"]}
     h4res["H4"] = bool(h4res["i"] and h4res["ii"])
-    L = [f"# Faz 6 — H4 {'PROVA (calib)' if rehearse else 'TEST (02, 03, 06)'}, `configs/h4.yaml`", "",
-         f"Filtre ayarı `tune.json` (tohum 0), κ = {kappa:.2f} (F5-5), γ = {gamma:.0f} m (F5-7, satır 7-γ). Tek sefer.", "",
+    L = [(f"# {'Faz 8 ikinci değerlendirme' if v2 else 'Faz 6'} — H4 {'PROVA (calib)' if rehearse else 'TEST (02, 03, 06)'}, "
+         f"`{h4['version']}`"), "",
+         (f"Filtre ayarı {'filter_h4_v2.json (82)' if v2 else '`tune.json`'} (tohum 0), κ = {kappa:.2f} "
+          f"({'7 geliştirme bölgesi' if v2 else 'F5-5'}), γ = {gamma:.0f} m (F5-7, satır 7-γ). Tek sefer."), "",
          ("| satır | değerlendirme | n | med6 | med7 | azalma [GA] | Wilcoxon p | başarı@25 6/7 | başarı@50 6/7 | "
          "kapsama 7 | yarıçap medyan | atlanan | H4 (i) (ii) |"), "|---|" + "---|" * 12]
     for mode, blocks in res.items():
@@ -304,8 +321,9 @@ def final(params: dict, h4: dict, rehearse: bool = False) -> int:
                                                 indent=2, ensure_ascii=False, default=float), encoding="utf-8")
     print("\n".join(L))
     if not rehearse:
-        log_run("72_m4_filter.py", Path("configs/h4.yaml"), 0, "test", "row7_reduction", round(h4res["reduction"], 5))
-        final_guard.done("72_h4")
+        log_run("72_m4_filter.py", Path("configs/h4_v2.yaml" if v2 else "configs/h4.yaml"), 0, "test", "row7_reduction",
+                round(h4res["reduction"], 5))
+        final_guard.done("72_h4", version)
     return 0
 
 
@@ -327,11 +345,18 @@ def main() -> int:
     ap.add_argument("--gamma", action="store_true")
     ap.add_argument("--final", action="store_true", help="Faz 6: test bölgeleri, tek sefer (final_guard)")
     ap.add_argument("--rehearse", action="store_true", help="--final kodunu calib'de dene (koruyucusuz)")
+    ap.add_argument("--v2", action="store_true", help="Faz 8 ikinci değerlendirmesi (h4_v2, F8-6)")
     a = ap.parse_args()
     h4 = yaml.safe_load(Path("configs/h4.yaml").read_text(encoding="utf-8"))
     params = json.loads(Path("results/faz4/m3/m3_params_h3_v1.json").read_text(encoding="utf-8"))
     if a.tune:
         tune(params, h4)
+    if a.v2:
+        if not (a.final or a.rehearse):
+            sys.exit("--v2 yalnız --final ya da --rehearse ile")
+        h4v2 = yaml.safe_load(Path("configs/h4_v2.yaml").read_text(encoding="utf-8"))
+        p2 = json.loads(Path("results/faz8/params_v2/m3_params_h3_v2.json").read_text(encoding="utf-8"))
+        return final(p2, h4v2 | {"calibration_regions": h4["calibration_regions"]}, rehearse=a.rehearse, v2=True)
     if a.final or a.rehearse:
         return final(params, h4, rehearse=a.rehearse)
     if a.gamma:

@@ -48,6 +48,9 @@ ROWS = {"1": "RoMa v2 (0°) + RANSAC", "2": "4 yön + en çok inlier", "3": "4 y
 PAIRS_CMP = [("2", "1"), ("3", "2"), ("4", "2"), ("5", "4"), ("6", "5"), ("7", "6")]
 
 
+PHASE = "Faz 6"
+
+
 def build(split: str, src: Path, h2v: dict, h3p: dict, filt: pd.DataFrame, model: str) -> pd.DataFrame:
     """Uzun karar tablosu: row, pair_id, is_pos, accept, score, err_m, calls, block, terrain, agl_m, gt_heading, region."""
     pairs = pd.read_csv("data/pairs/pairs_v1.csv", dtype={"region": str, "tile_region": str}).set_index("pair_id")
@@ -151,7 +154,7 @@ def report(split: str, L: pd.DataFrame, hyp: dict, outdir: Path, B: int, speed: 
     cmp_ = compare(L)
     br = breakdowns(L, edges)
     title = "TEST (02, 03, 06), tek sefer" if split == "test" else "PROVA (calib 05, 11) — kod doğrulaması"
-    T = [f"# Faz 6 — yedi satırlık ablasyon, {title}", "",
+    T = [f"# {PHASE} — yedi satırlık ablasyon, {title}", "",
          ("Başarı@k = kabul ∧ hata ≤ k (pozitifler); medyan hata tüm pozitiflerde kabulden bağımsız (satır 7: filtre "
          "kestirimi, yalnız pozitif kareler). AUROC: skor ~ (pozitif ∧ hata ≤ 25 m). GA: 50 karelik blok bootstrap."), "",
          ("| # | yöntem | başarı@10 | başarı@25 [GA] | başarı@50 | medyan hata | AUROC | FAR-neg | çağrı/kare | "
@@ -219,10 +222,37 @@ def main() -> int:
     g.add_argument("--rehearse", action="store_true")
     g.add_argument("--final", action="store_true")
     ap.add_argument("--B", type=int, default=2000)
+    ap.add_argument("--v2", action="store_true", help="Faz 8 ikinci değerlendirmesi (F8-6)")
     a = ap.parse_args()
-    h3 = yaml.safe_load(Path("configs/h3.yaml").read_text(encoding="utf-8"))
+    h3 = yaml.safe_load(Path("configs/h3_v2.yaml" if a.v2 else "configs/h3.yaml").read_text(encoding="utf-8"))
     model = h3["system"]["m1_model"]
     py = sys.executable
+    if a.v2:                                      # Faz 8: aynı tablo, v2 çıktılarından; S modeli h2_v3 ile aynı
+        global PHASE
+        PHASE = "Faz 8 ikinci değerlendirme (v2)"
+        from guvenloc import final_guard
+        split = "calib" if a.rehearse else "test"
+        src = Path("results/faz8/rehearsal" if a.rehearse else "results/faz8/final")
+        if a.final:
+            final_guard.check("90_ablation", "v2")
+            for cmd in (["scripts/56_m1c_roma.py", "--v2", "--split", "test"], ["scripts/61_m2_score.py", "--v2", "--split", "test"],
+                        ["scripts/64_m3_conformal.py", "--v2", "--final"], ["scripts/72_m4_filter.py", "--v2", "--final"]):
+                print(f"\n=== {' '.join(cmd)}", flush=True)
+                subprocess.run([py, *cmd], check=True)
+        h1j = json.loads((src / f"roma_row4_{model}_{split}.json").read_text(encoding="utf-8"))
+        h2j = json.loads((src / f"h2_{split}.json").read_text(encoding="utf-8"))
+        h3j = json.loads((src / f"h3_{split}.json").read_text(encoding="utf-8"))
+        h4j = json.loads((src / "h4_test.json").read_text(encoding="utf-8"))
+        filt = pd.read_csv(src / "h4_test_7.csv", dtype={"region": str})
+        h3p = json.loads(Path(h3["calibration"]["params"]).read_text(encoding="utf-8"))
+        filt["kappa"] = h4j["kappa"]
+        L = build(split, src, h2j, h3p, filt, model)
+        speed_p = Path("results/faz6/speed.json")
+        speed = json.loads(speed_p.read_text(encoding="utf-8")) if speed_p.exists() else None
+        report(split, L, hypotheses(h1j, h2j, h3j, h4j), src, a.B, speed)
+        if a.final:
+            final_guard.done("90_ablation", "v2")
+        return 0
     if a.final:
         from guvenloc import final_guard
         final_guard.check("90_ablation")

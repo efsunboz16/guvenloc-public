@@ -103,7 +103,9 @@ def row_stats(score, correct, is_pos, tau, blocks, B, seed) -> dict:
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    h2 = yaml.safe_load(Path("configs/h2.yaml").read_text(encoding="utf-8"))
+    v2 = "--v2" in sys.argv                       # Faz 8 ikinci değerlendirmesi (h2_v4, F8-6)
+    version = "v2" if v2 else "v1"
+    h2 = yaml.safe_load(Path("configs/h2_v4.yaml" if v2 else "configs/h2.yaml").read_text(encoding="utf-8"))
     base = yaml.safe_load(Path("configs/base.yaml").read_text(encoding="utf-8"))
     sel = yaml.safe_load(Path("configs/baselines.yaml").read_text(encoding="utf-8"))
     B, seed = int(h2["bootstrap"]["B"]), int(base["seed"])
@@ -172,13 +174,23 @@ def main() -> int:
 
         return res, mc, mc2, loc, dauc, h2res, tgt
 
-    dec = pd.read_csv(M1_DECISIONS.format(model=h2.get("m1_model", "D2_olcek_rot90_s2")))
+    if v2:                                        # calib dönmeleri: çapraz uydurmalı M1-C 4a (88; h2_v4)
+        pr = pd.read_csv("results/faz8/m1cv_probs.csv", dtype={"region": str})
+        pr = pr[(pr.kind == "pairs") & pr.pair_id.isin(ca.pair_id)]
+        dec = pd.DataFrame({"row": "4a", "pair_id": pr.pair_id.to_numpy(),
+                            "rot": np.array([0, 90, 180, 270])[pr[["p0", "p90", "p180", "p270"]].to_numpy().argmax(1)]})
+    else:
+        dec = pd.read_csv(M1_DECISIONS.format(model=h2.get("m1_model", "D2_olcek_rot90_s2")))
     res, mc, mc2, loc, dauc, h2res, tgt = evaluate(ca, dec)
+    if v2:                                        # ön-kayıttaki eşiklerle (82) aynı mı
+        pre = json.loads(Path("results/faz8/params_v2/h2_v4_taus.json").read_text(encoding="utf-8"))
+        assert abs(res["5a"]["tau"] - pre["5a"]) < 1e-9 and abs(res["2v"]["tau"] - pre["2v"]) < 1e-9, \
+            (res["5a"]["tau"], res["2v"]["tau"], pre)
     split = "calib"
     if "--split" in sys.argv and sys.argv[sys.argv.index("--split") + 1] == "test":
         from guvenloc import final_guard
-        final_guard.check("61_h2")
-        split, out_dir = "test", Path("results/faz6/final")
+        final_guard.check("61_h2", version)
+        split, out_dir = "test", Path("results/faz8/final" if v2 else "results/faz6/final")
         te = load_split("test", pairs)
         te["S"] = score_frame(model, te, feats)
         for n, f in singles.items():
@@ -187,14 +199,15 @@ def main() -> int:
         fixed = {k: v["tau"] for k, v in res.items() if k.startswith("5a") or k == "2v"}
         res, mc, mc2, loc, dauc, h2res, tgt = evaluate(te, dec_t, fixed)
     else:
-        out_dir = OUT
+        out_dir = Path("results/faz8/rehearsal") if v2 else OUT
+        out_dir.mkdir(parents=True, exist_ok=True)
     crit = h2["criteria"]
 
     names = {"4a": "M1-C 1 çağrı · RANSAC + inlier", "5a": "M1-C 1 çağrı · hacim + S",
              **{f"5a-{n}": f"  hacim, yalnız {n}" for n in singles},
              "2": "4 yön · RANSAC + inlier", "2v": "4 yön · hacim + S (en yüksek S)"}
-    lines = [("# Faz 3 — H2 kuru denemesi (calib 05, 11)" if split == "calib" else "# Faz 6 — H2 TEST (02, 03, 06)")
-             + ", `configs/h2.yaml`", "",
+    lines = [("# Faz 3 — H2 kuru denemesi (calib 05, 11)" if split == "calib" else
+              f"# {'Faz 8 ikinci değerlendirme' if v2 else 'Faz 6'} — H2 TEST (02, 03, 06)") + f", `{h2['version']}`", "",
              (f"S: lojistik, eğitim {len(tr)} (çift, dönme); öznitelikler {feats}. Eşik eşleme: 5a/5a-x başarı@25'i "
              f"4a'ya ({tgt:.3f}), 2v satır 2'ye. Doğru = pozitif ∧ hata ≤ 25 m, hata ortak konumdan (RANSAC "
              f"merkezi, {h2['version']}); yanlış kabul = kabul ∧ ¬doğru."), "",
@@ -210,7 +223,7 @@ def main() -> int:
     lines += ["", (f"Yanlış kabul McNemar (5a vs 4a): yalnız 4a yanlış kabul {mc['a_only']}, yalnız 5a {mc['b_only']}, "
               f"p = {mc['p']:.2e}. 2v vs 2: yalnız 2 {mc2['a_only']}, yalnız 2v {mc2['b_only']}, p = {mc2['p']:.2e}."),
               f"AUROC farkı (5a − 4a): {dauc[0]:+.3f} [{dauc[1]:+.3f}, {dauc[2]:+.3f}].", "",
-              (f"H2 (`configs/h2.yaml`): (i) yanlış kabul 5a < 4a ve p < {crit['far_mcnemar_alpha']} → "
+              (f"H2 (`{h2['version']}`): (i) yanlış kabul 5a < 4a ve p < {crit['far_mcnemar_alpha']} → "
               f"{'✓' if h2res['i'] else '✗'}; (ii) AUROC farkı GA alt sınırı > 0 → {'✓' if h2res['ii'] else '✗'}. "
               f"**H2 {'sağlandı' if h2res['H2'] else 'sağlanmadı'}** "
               + ("(calib; karar testte verilir)." if split == "calib" else "(TEST, Faz 6, tek sefer; eşikler calib'den).")), "",
@@ -225,9 +238,10 @@ def main() -> int:
     print("\n".join(lines))
     for k in ("4a", "5a", "2", "2v"):
         for m in ("success@25", "false_accept", "auroc"):
-            log_run("61_m2_score.py", Path("configs/h2.yaml"), seed, split, f"row{k}_{m}", round(res[k][m], 5))
+            log_run("61_m2_score.py", Path("configs/h2_v4.yaml" if v2 else "configs/h2.yaml"), seed, split,
+                    f"row{k}_{m}", round(res[k][m], 5))
     if split == "test":
-        final_guard.done("61_h2")
+        final_guard.done("61_h2", version)
     return 0
 
 

@@ -238,33 +238,51 @@ def main() -> int:
     ap.add_argument("--sec", action="store_true", help="4e'nin q'sunu val 04'te seç, calib'e dokunma")
     ap.add_argument("--split", default="calib", choices=["calib", "test"],
                     help="test: Faz 6, tek sefer, dondurulmuş manifest (guvenloc/final_guard)")
+    ap.add_argument("--v2", action="store_true",
+                    help="Faz 8 ikinci değerlendirmesi (h1_v4, F8-6): model ve q h1_v4'ten; olasılıklar test → "
+                         "83 hazırlığı, calib (prova) → 88 çapraz uydurma; çıktı results/faz8/{final,rehearsal}")
     a = ap.parse_args()
     cfg = yaml.safe_load(Path("configs/base.yaml").read_text(encoding="utf-8"))
     sel = yaml.safe_load(Path("configs/baselines.yaml").read_text(encoding="utf-8"))
     taus_b = {int(k): v for k, v in sel["tau_inliers"].items()}
     alpha = float(sel["alpha_far_neg"])
-    h1 = yaml.safe_load(Path("configs/h1.yaml").read_text(encoding="utf-8"))
+    h1 = yaml.safe_load(Path("configs/h1_v4.yaml" if a.v2 else "configs/h1.yaml").read_text(encoding="utf-8"))
+    version = "v2" if a.v2 else "v1"
+    if a.v2:
+        a.model = h1["m1_model"]
     if a.sec:
         select_q(a.model, alpha, taus_b[2], float(h1["q_selection"]["calls_max"]))
         return 0
-    qfile = OUT / f"q_sel_{a.model}.json"
-    if not qfile.exists():
-        sys.exit(f"{qfile} yok: önce --sec ile q seçilmeli (val 04)")
-    q_e = float(json.loads(qfile.read_text(encoding="utf-8"))["selected"]["q"])
+    if a.v2:
+        q_e = float(h1["q"])
+    else:
+        qfile = OUT / f"q_sel_{a.model}.json"
+        if not qfile.exists():
+            sys.exit(f"{qfile} yok: önce --sec ile q seçilmeli (val 04)")
+        q_e = float(json.loads(qfile.read_text(encoding="utf-8"))["selected"]["q"])
     pairs_all = pd.read_csv("data/pairs/pairs_v1.csv", dtype={"region": str, "tile_region": str})
     out_dir = OUT
     if a.split == "test":
         from guvenloc import final_guard
-        final_guard.check("56_h1")
-        out_dir = Path("results/faz6/final")
+        final_guard.check("56_h1", version)
+        out_dir = Path("results/faz8/final" if a.v2 else "results/faz6/final")
+        out_dir.mkdir(parents=True, exist_ok=True)
+    elif a.v2:
+        out_dir = Path("results/faz8/rehearsal")
         out_dir.mkdir(parents=True, exist_ok=True)
     feats = pd.read_csv(f"results/faz1/baselines/feats_v1_{a.split}_px5.csv")
     base = B40.evaluate_rows(feats, pairs_all, taus_b)            # satır 1–3 (aynı çiftler)
     pids = sorted(base.pair_id.unique())
     pairs = pairs_all.set_index("pair_id").loc[pids].reset_index()
 
-    tiles = tiles_for(pairs, Path(f"data/m1/{a.split}_pairs_513.npy"))
-    probs, phi_hat = m1_rot_probs(a.model, pairs, tiles)
+    if a.v2:                                      # F8-6: hazırlanmış olasılıklar (test: son M1-C; calib: çapraz)
+        src = Path("results/faz8/prep/m1_probs_test_v2.csv" if a.split == "test" else "results/faz8/m1cv_probs.csv")
+        pr = pd.read_csv(src, dtype={"region": str}).set_index("pair_id").loc[pairs.pair_id]
+        probs = pr[["p0", "p90", "p180", "p270"]].to_numpy(float)
+        phi_hat = pr.phi_hat.to_numpy(float)
+    else:
+        tiles = tiles_for(pairs, Path(f"data/m1/{a.split}_pairs_513.npy"))
+        probs, phi_hat = m1_rot_probs(a.model, pairs, tiles)
     taus = train_taus(alpha, taus_b[2])
     tk = tau_k(taus)
     print(f"eşikler (eğitim negatifleri, FAR-neg ≤ {alpha}): {taus}; satır 1–3: {taus_b}")
@@ -373,13 +391,14 @@ def main() -> int:
         lines.append(f"| {i} vs {j} | {t['a_only']} | {t['b_only']} | {t['p']:.2e} | {pa:.2e} |")
     lines += ["", f"Başarı@25 farkı (satır − {h1['reference_row']}), blok bootstrap %95 GA: "
               + "; ".join(f"{k}: {v[0]:+.3f} [{v[1]:+.3f}, {v[2]:+.3f}]" for k, v in diffs.items()), "",
-              (f"H1 ön-kaydı (`configs/h1.yaml`, satır {r4}): (i) medyan yön hatası "
+              (f"H1 ön-kaydı (`{h1['version']}`, satır {r4}): (i) medyan yön hatası "
               f"{h1res['heading_median_deg']:.1f}° ≤ {crit['heading_median_deg_max']}° → {'✓' if h1res['i'] else '✗'}; "
               f"(ii) çağrı/pozitif kare {h1res['calls_per_pos_frame']:.2f} ≤ {crit['calls_per_pos_frame_max']} → "
               f"{'✓' if h1res['ii'] else '✗'}; (iii) GA alt sınırı {diffs[r4][1]:+.3f} > "
               f"−{crit['noninferiority_margin']} → {'✓' if h1res['iii'] else '✗'}. "
               f"**H1 {'sağlandı' if h1res['H1'] else 'sağlanmadı'}** "
-              + ("(calib; karar testte verilir)." if a.split == "calib" else "(TEST, Faz 6, tek sefer)."))]
+              + ("(calib; karar testte verilir)." if a.split == "calib"
+                 else f"(TEST, {'Faz 8 ikinci değerlendirme, h1_v4' if a.v2 else 'Faz 6'}, tek sefer)."))]
     lines += ["", "Bölge kırılımı (başarı@25 · çağrı/kare):", "", "| bölge | " + " | ".join(names) + " |",
               "|---|" + "---|" * len(names)]
     for reg, gg in allr[allr.is_pos].groupby("region"):
@@ -403,7 +422,7 @@ def main() -> int:
             log_run("56_m1c_roma.py", Path("configs/baselines.yaml"), seed, a.split, f"row{row}_{k}",
                     round(float(summ[row][k]), 5), notes=f"model={a.model}")
     if a.split == "test":
-        final_guard.done("56_h1")
+        final_guard.done("56_h1", version)
     return 0
 
 

@@ -97,6 +97,121 @@ def run_pair(fit_d: pd.DataFrame, ev_d: pd.DataFrame, h3: dict) -> dict:
     return out
 
 
+def eval_fixed(cal: C.Calibration, ev_d: pd.DataFrame, row: str, floor: float, tau_row=None) -> dict:
+    """Sabit (ön-kayıtlı) kalibrasyonla satır değerlendirmesi — run_pair'in iç döngüsünün kalibrasyonsuz karşılığı.
+    tau_row: satır başına τ (6-tuzak: her bölge kendi tuzak τ'su)."""
+    s, e, sg, hb, _ = variants(ev_d, floor)[row]
+    pe = ev_d.is_pos.to_numpy()
+    if tau_row is not None:
+        cal = C.Calibration(tau=0.0, q=cal.q, edges=cal.edges)
+        s = np.where(np.isfinite(s) & (s > tau_row), 1.0, -1.0)            # kabul ⇔ S > τ_bölge (τ = 0'a eşlenir)
+    r = C.evaluate(cal, s, pe, e, sg, hard_by=hb)
+    r.update({"far_neg_cp": cp(r["k_neg_acc"], r["n_neg"]), "coverage_cp": cp(r["k_cov"], r["n_pos_acc"]),
+              "coverage_hard_cp": cp(r["k_cov_hard"], r["n_hard"])})
+    acc = cal.accept(s, sg)
+    r["terrain"] = {t: {"far_neg": float(acc[(~pe) & m].mean()) if ((~pe) & m).sum() else np.nan,
+                        "coverage": float((e <= cal.radius(sg))[acc & pe & m].mean())
+                        if (acc & pe & m).sum() else np.nan, "n_pos_acc": int((acc & pe & m).sum())}
+                    for t in sorted(ev_d.terrain.unique()) for m in [(ev_d.terrain == t).to_numpy()]}
+    return r
+
+
+def final_v2(h3: dict, h2: dict, rehearse: bool = False) -> int:
+    """H3 v2 (Faz 8, F8-6): ön-kayıtlı parametreler (results/faz8/params_v2, 82) test bölgelerinde; kalibrasyon YOK.
+    6-tuzak: her test bölgesinin τ'su kendi tuzak çiftlerinden (83 hazırlığı; etiketsiz), n < 50 → ana τ.
+    rehearse: aynı kod calib'de (dönmeler 88, tuzaklar trap_v1), koruyucusuz → results/faz8/rehearsal."""
+    from guvenloc import final_guard
+    if not rehearse:
+        final_guard.check("64_h3", "v2")
+    out = Path("results/faz8/rehearsal" if rehearse else "results/faz8/final")
+    out.mkdir(parents=True, exist_ok=True)
+    split = "calib" if rehearse else "test"
+    P = json.loads(Path(h3["calibration"]["params"]).read_text(encoding="utf-8"))
+    pairs_all = pd.read_csv("data/pairs/pairs_v1.csv", dtype={"region": str, "tile_region": str})
+    pairs = pairs_all.set_index("pair_id")
+    feats, model = h2["score_model"]["features"], h3["system"]["m1_model"]
+    tr, te = S61.load_split("train", pairs), S61.load_split(split, pairs)
+    sm = fit_S(tr, h2)
+    assert np.allclose(sm["w"], P["score_model"]["w"]), "S modeli ön-kayıttakiyle aynı değil"
+    te["S"] = S61.score_frame(sm, te, feats)
+    dec = pd.read_csv(out / f"roma_row4_decisions_{model}_{split}.csv")
+    te_f = frame_rows(te, dec[dec.row == "4a"].set_index("pair_id").rot).join(pairs[["terrain", "agl_m"]], on="pair_id")
+    floor = float(P["sigma_floor_m"])
+    cals = {"6": C.Calibration.from_params(P)} | {k: C.Calibration.from_params(v) for k, v in P["secondary_rows"].items()
+                                                   if k != "6-tuzak"}
+    # 6-tuzak: test (ya da prova) tuzakları, dönme = M1-C en olası (tuzak karosunda)
+    tp = pd.read_csv("data/pairs/trap_v1_test.csv" if not rehearse else "data/pairs/trap_v1.csv",
+                     dtype={"region": str, "tile_region": str})
+    tp = tp[tp.split == split].set_index("pair_id")
+    tt = S61.load_split(split, tp, tag="trap_v1")
+    tt = tt[tt.pair_id.isin(tp.index)]
+    tt["S"] = S61.score_frame(sm, tt, feats)
+    src = "results/faz8/m1cv_probs.csv" if rehearse else "results/faz8/prep/m1_probs_test_v2.csv"
+    pr = pd.read_csv(src, dtype={"region": str})
+    pr = pr[(pr.kind == "trap") & pr.pair_id.isin(tt.pair_id)]
+    trot = pd.Series(np.array(ROTS)[pr[["p0", "p90", "p180", "p270"]].to_numpy().argmax(1)], index=pr.pair_id.to_numpy())
+    tf = frame_rows(tt, trot)
+    trap_tau = {}
+    for r in sorted(te_f.region.unique()):
+        s = variants(tf[tf.region == r], floor)["6"][0] if (tf.region == r).any() else np.array([])
+        trap_tau[r] = (C.reject_threshold(s, float(h3["alpha"])), len(s), "tuzak") if len(s) >= 50 else \
+            (cals["6"].tau, len(s), "ana τ (tuzak < 50)")
+    cal_t = C.Calibration(tau=cals["6"].tau, q=C.q_from_json(P["secondary_rows"]["6-tuzak"]["q"]))
+
+    def block(ev):
+        res = {row: eval_fixed(c, ev, row if row != "6-tuzak" else "6", floor) for row, c in cals.items()}
+        res["6-tuzak"] = eval_fixed(cal_t, ev, "6", floor, ev.region.map({k: v[0] for k, v in trap_tau.items()}).to_numpy())
+        for row, c in cals.items():
+            res[row]["tau"], res[row]["q"] = c.tau, C.q_to_json(c.q)
+        res["6-tuzak"]["tau"] = {k: float(v[0]) for k, v in trap_tau.items()}
+        return res
+
+    res = {"test": block(te_f)}
+    for r in sorted(te_f.region.unique()):
+        res[r] = block(te_f[te_f.region == r])
+    crit = h3["criteria"]
+    v = res["test"][h3["rows"]["main"]]
+    h3res = {"far_neg": v["far_neg"], "coverage": v["coverage"], "coverage_hard": v["coverage_hard"],
+             "i": v["far_neg"] <= crit["far_neg_max"], "ii": v["coverage"] >= crit["coverage_min"],
+             "iii": v["coverage_hard"] >= crit["coverage_hard_min"]}
+    h3res["H3"] = bool(h3res["i"] and h3res["ii"] and h3res["iii"])
+    lines = [f"# Faz 8 ikinci değerlendirme — H3 {'PROVA (calib)' if rehearse else 'TEST (02, 03, 06)'}, `{h3['version']}`",
+             "", (f"Ön-kayıtlı parametreler (`{h3['calibration']['params']}`; τ = {cals['6'].tau:.4f}, q̂ = "
+                  f"{cals['6'].q[0]:.3f}); kalibrasyon yeniden yapılmadı. 6-tuzak τ'ları: " + ", ".join(
+                      f"{k} {x[0]:.3f} ({x[2]}, n {x[1]})" for k, x in trap_tau.items()) + ". Tek sefer."), ""]
+    for key, rows in res.items():
+        lines += [f"## {key}", "", ("| satır | FAR-neg [GA] | kabul (poz.) | kapsama [GA] | zor çeyrek [GA] | "
+                  "yarıçap medyan / ort. | ölçütler |"), "|---|---|---|---|---|---|---|"]
+        for row, x in rows.items():
+            ok = (x["far_neg"] <= crit["far_neg_max"], x["coverage"] >= crit["coverage_min"],
+                  x["coverage_hard"] >= crit["coverage_hard_min"])
+            lines.append(f"| {row} | {x['far_neg']:.3f} [{x['far_neg_cp'][0]:.3f}, {x['far_neg_cp'][1]:.3f}] | "
+                         f"{x['accept_pos']:.3f} | {x['coverage']:.3f} [{x['coverage_cp'][0]:.3f}, "
+                         f"{x['coverage_cp'][1]:.3f}] (n {x['n_pos_acc']}) | {x['coverage_hard']:.3f} "
+                         f"[{x['coverage_hard_cp'][0]:.3f}, {x['coverage_hard_cp'][1]:.3f}] | "
+                         f"{x['radius_median_m']:.0f} / {x['radius_mean_m']:.0f} m | "
+                         + " ".join("✓" if o else "✗" for o in ok) + " |")
+        lines += ["", "Arazi (satır 6): " + "; ".join(
+            f"{t}: FAR-neg {x['far_neg']:.3f}, kapsama {x['coverage']:.3f} (n {x['n_pos_acc']})"
+            for t, x in rows["6"]["terrain"].items()), ""]
+    lines.append(f"**H3 {'sağlandı' if h3res['H3'] else 'sağlanmadı'}** (satır {h3['rows']['main']}): "
+                 f"(i) FAR-neg {h3res['far_neg']:.3f} ≤ {crit['far_neg_max']} {'✓' if h3res['i'] else '✗'}; "
+                 f"(ii) kapsama {h3res['coverage']:.3f} ≥ {crit['coverage_min']} {'✓' if h3res['ii'] else '✗'}; "
+                 f"(iii) zor çeyrek {h3res['coverage_hard']:.3f} ≥ {crit['coverage_hard_min']} "
+                 f"{'✓' if h3res['iii'] else '✗'}.")
+    tag = "calib" if rehearse else "test"
+    (out / f"h3_{tag}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (out / f"h3_{tag}.json").write_text(json.dumps({"results": res, "h3": h3res,
+                                                    "trap_tau": {k: list(v) for k, v in trap_tau.items()}},
+                                                   indent=2, ensure_ascii=False, default=float), encoding="utf-8")
+    print("\n".join(lines))
+    if not rehearse:
+        for m in ("far_neg", "coverage", "coverage_hard"):
+            log_run("64_m3_conformal.py", Path("configs/h3_v2.yaml"), 0, "test", f"row6_{m}", round(h3res[m], 5))
+        final_guard.done("64_h3", "v2")
+    return 0
+
+
 def final(h3: dict, h2: dict, rehearse: bool = False) -> int:
     """H3 TEST: kalibrasyon 05+11 (calib, 4a dönmesi) → değerlendirme 02+03+06 (test, M1-C 4a dönmesi, Faz 6 56 kararı)."""
     from guvenloc import final_guard
@@ -165,6 +280,12 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     h3 = yaml.safe_load(Path("configs/h3.yaml").read_text(encoding="utf-8"))
     h2 = yaml.safe_load(Path("configs/h2.yaml").read_text(encoding="utf-8"))
+    if "--v2" in sys.argv:                      # Faz 8 ikinci değerlendirmesi (F8-6)
+        h3v2 = yaml.safe_load(Path("configs/h3_v2.yaml").read_text(encoding="utf-8"))
+        h2v4 = yaml.safe_load(Path("configs/h2_v4.yaml").read_text(encoding="utf-8"))
+        if not ("--final" in sys.argv or "--rehearse" in sys.argv):
+            sys.exit("--v2 yalnız --final ya da --rehearse ile")
+        return final_v2(h3v2, h2v4, rehearse="--rehearse" in sys.argv)
     if "--final" in sys.argv or "--rehearse" in sys.argv:
         return final(h3, h2, rehearse="--rehearse" in sys.argv)
     for dr in h3["dry_runs"]:
