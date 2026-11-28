@@ -8,10 +8,12 @@
 D1 = + uydu ölçek oynatması (U(0,85; 1,18)), D2 = D1 + uydu 90°·k dönmesi (hedef φ − α + 90k: model mutlak
 kuzeye değil göreli hizaya dayanmak zorunda). --seeds ile tohum tekrarı (ad sonuna _s<k>).
 
---loro <bölge> (Faz 8 §2, F8-1b): eğitim = 7 geliştirme bölgesinden <bölge> dışındakilerin hepsi (rol gözetmeksizin),
-değerlendirme = <bölge>'nin sistem karosu (kare başına ilk karo, off_m boş). Seçim yok: --fixed-epoch k ile k-ıncı
-epoch'un ağırlıkları alınır (dışarıdaki bölge yalnız izlenir). Çıktı results/faz8/m1c_loro.json, ağırlık
-m1c_<ad>_loro<bölge>.pt (Faz 2 ağırlıklarının üzerine yazılmaz).
+--loro <bölge> [<bölge> …] (Faz 8 §2, F8-1b; grup katı F8-3a: --loro 08 09): eğitim = 7 geliştirme bölgesinden
+dışarıdakiler hariç hepsi (rol gözetmeksizin), değerlendirme = dışarıdakilerin sistem karosu (kare başına ilk karo, off_m
+boş). Seçim yok: --fixed-epoch k ile k-ıncı epoch'un ağırlıkları alınır (dışarıdaki bölge yalnız izlenir). Çıktı
+results/faz8/m1c_loro.json, ağırlık m1c_<ad>_loro<bölgeler>.pt (Faz 2 ağırlıklarının üzerine yazılmaz).
+--dev-all (F8-4): eğitim = 7 geliştirme bölgesinin hepsi, --fixed-epoch zorunlu; izleme 05/11 sistem karosunda (örneklem
+içi, yalnız bilgi). Çıktı results/faz8/m1c_dev7.json, ağırlık m1c_<ad>[_s<k>]_dev7.pt.
 
 --veri gercek: karo = pairs_v1 pozitif karosu (ayak izi köşegeni + 400 m ≈ 3× merkez karesi, kayma ≤ 200 m),
 54_m1c_prep.py --gercek. Uydu karosu döndürülmez, maskelenmez, yeniden boyutlandırılmaz (513 px); renk
@@ -64,7 +66,7 @@ CONFIGS = {
 
 
 SAT = {"kolay": "data/m1/relsat_321", "gercek": "data/m1/relsat_real_513", "gercek4": "data/m1/relsat_real4_513"}
-MODE = {"veri": "kolay", "zoom": False, "rot90": False, "loro": None, "fixed_epoch": None}
+MODE = {"veri": "kolay", "zoom": False, "rot90": False, "loro": None, "dev_all": False, "fixed_epoch": None}
 DEV = ("01", "04", "05", "08", "09", "10", "11")
 
 
@@ -115,12 +117,14 @@ def load(dev):
     phi = torch.tensor(lab.phi_corr.to_numpy(), dtype=torch.float32, device=dev)
     lidx = torch.tensor(rs.lab_idx.to_numpy(), device=dev)
     rows = {r: torch.tensor(np.flatnonzero(rs.m1_role.to_numpy() == r), device=dev) for r in ("train", "val", "eval")}
-    if MODE["loro"]:
+    if MODE["loro"] or MODE["dev_all"]:
         reg = rs.region.to_numpy()
-        assert set(reg) <= set(DEV) and MODE["loro"] in DEV
+        out = np.isin(reg, MODE["loro"] or [])
+        assert set(reg) <= set(DEV) and set(MODE["loro"] or []) <= set(DEV)
         first = ~rs.lab_idx.duplicated().to_numpy() & rs.off_m.isna().to_numpy()
-        held = torch.tensor(np.flatnonzero((reg == MODE["loro"]) & first), device=dev)
-        rows = {"train": torch.tensor(np.flatnonzero(reg != MODE["loro"]), device=dev), "val": held, "eval": held}
+        mon = out if MODE["loro"] else np.isin(reg, ["05", "11"])
+        held = torch.tensor(np.flatnonzero(mon & first), device=dev)
+        rows = {"train": torch.tensor(np.flatnonzero(~out), device=dev), "val": held, "eval": held}
     return lab, rs, frames, sat, phi, lidx, rows
 
 
@@ -224,20 +228,23 @@ def main() -> int:
     ap.add_argument("--veri", choices=["kolay", "gercek", "gercek4"], default="kolay")
     ap.add_argument("--seeds", type=int, nargs="*", default=[0])
     ap.add_argument("--batch", type=int, default=64)
-    ap.add_argument("--loro", choices=DEV)
+    ap.add_argument("--loro", choices=DEV, nargs="+")
+    ap.add_argument("--dev-all", action="store_true")
     ap.add_argument("--fixed-epoch", type=int)
     a = ap.parse_args()
-    MODE["veri"], MODE["loro"], MODE["fixed_epoch"] = a.veri, a.loro, a.fixed_epoch
-    if a.loro and (a.fixed_epoch is None or not 1 <= a.fixed_epoch <= a.epochs):
-        sys.exit("--loro için --fixed-epoch (1..epochs) gerekli: dışarıdaki bölgeyle seçim yapılmaz")
+    MODE["veri"], MODE["loro"], MODE["dev_all"], MODE["fixed_epoch"] = a.veri, a.loro, a.dev_all, a.fixed_epoch
+    if a.loro and a.dev_all:
+        sys.exit("--loro ve --dev-all birlikte kullanılmaz")
+    if (a.loro or a.dev_all) and (a.fixed_epoch is None or not 1 <= a.fixed_epoch <= a.epochs):
+        sys.exit("--loro/--dev-all için --fixed-epoch (1..epochs) gerekli: doğrulama bölgesiyle seçim yapılmaz")
     global BATCH
     BATCH = a.batch
     torch.backends.cudnn.benchmark = True
     D = load("cuda")
     OUT.mkdir(parents=True, exist_ok=True)
     out_p = OUT / {"kolay": "m1c.json", "gercek": "m1c_gercek.json", "gercek4": "m1c_v2.json"}[a.veri]
-    if a.loro:
-        out_p = Path("results/faz8/m1c_loro.json")
+    if a.loro or a.dev_all:
+        out_p = Path("results/faz8/m1c_loro.json" if a.loro else "results/faz8/m1c_dev7.json")
         out_p.parent.mkdir(parents=True, exist_ok=True)
     if a.veri == "kolay":
         configs = {k: (lr, c, "mean", {}) for k, (lr, c) in CONFIGS.items()}
@@ -249,16 +256,18 @@ def main() -> int:
     for (cname, (lr, cfg, pool, ex)), seed in [(c, sd) for c in configs.items() for sd in a.seeds]:
         if a.only and cname not in a.only:
             continue
-        name = (cname if seed == 0 else f"{cname}_s{seed}") + (f"_loro{a.loro}" if a.loro else "")
+        name = ((cname if seed == 0 else f"{cname}_s{seed}") + (f"_loro{''.join(a.loro)}" if a.loro else "")
+                + ("_dev7" if a.dev_all else ""))
         MODE["zoom"], MODE["rot90"] = ex.get("zoom", False), ex.get("rot90", False)
         print(f"deney {name} başlıyor: lr {lr:g} tohum {seed} {asdict(cfg)} {ex}", flush=True)
         r = train(name, lr, cfg, D, a.epochs, seed=seed, sat_pool=pool)
         r["extras"], r["seed"] = ex, seed
-        r["loro"], r["fixed_epoch"] = a.loro, a.fixed_epoch
+        r["loro"], r["dev_all"], r["fixed_epoch"] = a.loro, a.dev_all, a.fixed_epoch
         res[name] = r
         v, c = r["val"], r["calib"]
-        if a.loro:
-            print(f"deney {name} bitti: epoch {r['best_epoch']} (sabit), dışarıda {a.loro}: medyan hata (0°) "
+        if a.loro or a.dev_all:
+            where = f"dışarıda {'+'.join(a.loro)}" if a.loro else "05/11 (örneklem içi)"
+            print(f"deney {name} bitti: epoch {r['best_epoch']} (sabit), {where}: medyan hata (0°) "
                   f"{v['median_err_0']:.1f}°, ≤10° {v['acc10_0']:.3f}, ≤45° {v['acc45_0']:.3f}, 12 açı "
                   f"{v['median_err_all']:.1f}° (n {v['n']})", flush=True)
             out_p.write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")

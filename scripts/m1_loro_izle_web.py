@@ -22,7 +22,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LOG = ROOT / "logs/m1c_loro.log"
 RES = ROOT / "results/faz8/m1c_loro.json"
 TRAP_LOG = ROOT / "logs/trap.log"
 TRAP = re.compile(r"kare (\d+)/(\d+) \| \d+ dosya \| ([\d.]+) s/dosya \| kalan ≈ ([\d.]+ \S+)")
@@ -38,12 +37,19 @@ TRAP_STEPS = [  # (ad, bitti sayılması için gereken dosyalar)
 ]
 _HIST: collections.deque = collections.deque(maxlen=720)       # (zaman, dosya sayısı), 5 s → 1 saat
 _EXPECTED: dict = {}
-FOLDS = ["01", "04", "05", "08", "09", "10", "11"]
+LOGS = [ROOT / "logs/m1c_loro.log", ROOT / "logs/m1c_dev7.log"]
+CHAINS = ["m1c_loro_zincir.sh", "m1c_dev7_zincir.sh"]
+# (deney adı eki, etiket): F8-1b kat modelleri, F8-3a grup katı, F8-4 son model (7 bölge, 3 tohum)
+PLAN = [(f"loro{r}", f"kat {r} dışarıda" + (" (grup sızıntılı, F8-3a)" if r in ("08", "09") else ""))
+        for r in ("01", "04", "05", "08", "09", "10", "11")] + [
+    ("loro0809", "kat 08+09 dışarıda (grup)"), ("dev7", "son M1-C, tohum 0 (7 bölge)"),
+    ("s1_dev7", "son M1-C, tohum 1 (7 bölge)"), ("s2_dev7", "son M1-C, tohum 2 (7 bölge)")]
 EPOCHS, FIXED = 12, 9
-START = re.compile(r"deney \S+_loro(\d\d) başlıyor")
-EPOCH = re.compile(r"deney \S+_loro(\d\d) epoch (\d+): kayıp ([\d.]+), val medyan hata \(12 açı\) ([\d.]+)°, "
+PREFIX = "D2_olcek_rot90_"
+START = re.compile(r"deney D2_olcek_rot90_(\S+) başlıyor")
+EPOCH = re.compile(r"deney D2_olcek_rot90_(\S+) epoch (\d+): kayıp ([\d.]+), val medyan hata \(12 açı\) ([\d.]+)°, "
                    r"\(0°\) ([\d.]+)° \[(\d+) s\]")
-DONE = re.compile(r"deney \S+_loro(\d\d) bitti: .*medyan hata \(0°\) ([\d.]+)°, ≤10° ([\d.]+), ≤45° ([\d.]+), "
+DONE = re.compile(r"deney D2_olcek_rot90_(\S+) bitti: .*medyan hata \(0°\) ([\d.]+)°, ≤10° ([\d.]+), ≤45° ([\d.]+), "
                   r"12 açı ([\d.]+)° \(n (\d+)\)")
 
 
@@ -58,7 +64,7 @@ def gpu() -> dict:
 
 
 def running() -> bool:
-    return subprocess.run(["pgrep", "-f", "m1c_loro_zincir.sh"], capture_output=True, check=False).returncode == 0
+    return any(subprocess.run(["pgrep", "-f", c], capture_output=True, check=False).returncode == 0 for c in CHAINS)
 
 
 def _alive(pattern: str) -> bool:
@@ -109,20 +115,20 @@ def trap_state() -> dict:
 
 
 def state() -> dict:
-    folds = {f: {"status": "bekliyor", "epochs": [], "result": None} for f in FOLDS}
-    text = LOG.read_text(encoding="utf-8", errors="replace") if LOG.exists() else ""
+    folds = {k: {"status": "bekliyor", "label": lab, "epochs": [], "result": None} for k, lab in PLAN}
+    text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in LOGS if p.exists())
     current = None
     for line in text.splitlines():
-        if m := START.search(line):
+        if (m := START.search(line)) and m.group(1) in folds:
             current = m.group(1)
             folds[current]["status"] = "eğitiliyor"
             folds[current]["epochs"] = []
-        elif m := EPOCH.search(line):
+        elif (m := EPOCH.search(line)) and m.group(1) in folds:
             f = m.group(1)
             folds[f]["epochs"].append({"epoch": int(m.group(2)), "loss": float(m.group(3)),
                                        "err_all": float(m.group(4)), "err0": float(m.group(5)),
                                        "sec": int(m.group(6))})
-        elif m := DONE.search(line):
+        elif (m := DONE.search(line)) and m.group(1) in folds:
             f = m.group(1)
             folds[f]["status"] = "bitti"
             folds[f]["result"] = {"err0": float(m.group(2)), "acc10": float(m.group(3)),
@@ -130,13 +136,14 @@ def state() -> dict:
     alive = running()
     if current and folds[current]["status"] == "eğitiliyor" and not alive:
         folds[current]["status"] = "durdu"
-    done_secs = [x["epochs"][-1]["sec"] for x in folds.values() if x["status"] == "bitti" and x["epochs"]]
+    done_secs = [x["epochs"][-1]["sec"] for x in folds.values() if x["status"] == "bitti" and x["epochs"]][-3:]
     all_ep = [e for x in folds.values() for e in x["epochs"]]
     per_epoch = (sum(done_secs) / (EPOCHS * len(done_secs)) if done_secs
                  else (all_ep[-1]["sec"] / all_ep[-1]["epoch"] if all_ep else None))
     left_epochs = sum(EPOCHS - len(x["epochs"]) for x in folds.values() if x["status"] in ("bekliyor", "eğitiliyor"))
     eta = per_epoch * left_epochs if per_epoch and alive else None
-    return {"folds": folds, "order": FOLDS, "current": current, "running": alive, "finished": "M1_LORO_BITTI" in text,
+    return {"folds": folds, "order": [k for k, _ in PLAN], "current": current, "running": alive,
+            "finished": "M1_DEV7_BITTI" in text,
             "eta_s": eta, "per_epoch_s": per_epoch, "gpu": gpu(), "now": time.strftime("%H:%M:%S"),
             "log_tail": text.splitlines()[-6:], "epochs": EPOCHS, "fixed": FIXED,
             "json_exists": RES.exists(), "trap": trap_state()}
@@ -166,7 +173,7 @@ th:first-child,td:first-child{text-align:left}pre{background:var(--card);border:
 </style></head><body><main>
 <h1>Faz 8 — arka plan işleri</h1>
 <nav class="mut" style="margin:2px 0 6px"><a href="#egitim">M1-C LORO eğitimi</a> · <a href="#tuzak">tuzak hattı (§4b → G2)</a></nav>
-<h2 id="egitim" style="font-size:17px;margin:16px 0 2px">M1-C LORO eğitimi (F8-1b)</h2>
+<h2 id="egitim" style="font-size:17px;margin:16px 0 2px">M1-C eğitimleri (F8-1b kat modelleri, F8-3a grup katı, F8-4 son model)</h2>
 <div class="mut">D2_olcek_rot90, tohum 0, 12 epoch çizelgesi, <b>9. epoch ağırlığı alınır</b> — dışarıdaki bölgenin eğrisi yalnız izleme içindir, seçim yapılmaz. <span id="now"></span></div>
 <div class="top" id="kpis"></div>
 <div class="card" style="margin-bottom:12px"><table id="tbl"></table></div>
@@ -236,15 +243,15 @@ async function tick(){
   const g=s.gpu||{};
   document.getElementById('kpis').innerHTML=`
    <div class="kpi">durum<b style="color:${s.finished?css('--c'):s.running?css('--a'):css('--warn')}">${s.finished?'bitti':s.running?'çalışıyor':'çalışmıyor'}</b></div>
-   <div class="kpi">katlar<b>${done} / ${F.length}</b><div class="bar"><i style="width:${100*done/F.length}%"></i></div></div>
+   <div class="kpi">modeller<b>${done} / ${F.length}</b><div class="bar"><i style="width:${100*done/F.length}%"></i></div></div>
    <div class="kpi">epoch (toplam)<b>${epDone} / ${epAll}</b><div class="bar"><i style="width:${100*epDone/epAll}%"></i></div></div>
    <div class="kpi">kalan süre (tahmini)<b>${hms(s.eta_s)}</b><span class="mut">${s.per_epoch_s?Math.round(s.per_epoch_s)+' s/epoch':''}</span></div>
    <div class="kpi">GPU<b>${g.util??'–'}%</b><span class="mut">${g.mem?(g.mem/1024).toFixed(1)+' / '+(g.total/1024).toFixed(0)+' GB · '+g.temp+' °C':''}</span></div>`;
-  document.getElementById('tbl').innerHTML='<tr><th>dışarıdaki bölge</th><th>durum</th><th>epoch</th><th>0° medyan hata</th><th>≤ 10°</th><th>≤ 45°</th><th>12 açı medyan</th><th>n</th></tr>'+
-   F.map(([k,f])=>{const r=f.result,last=f.epochs[f.epochs.length-1];return `<tr><td>${k}</td><td><span class="tag ${f.status}">${f.status}</span></td><td>${f.epochs.length} / ${s.epochs}</td>
+  document.getElementById('tbl').innerHTML='<tr><th>model</th><th>durum</th><th>epoch</th><th>0° medyan hata</th><th>≤ 10°</th><th>≤ 45°</th><th>12 açı medyan</th><th>n</th></tr>'+
+   F.map(([k,f])=>{const r=f.result,last=f.epochs[f.epochs.length-1];return `<tr><td>${f.label}</td><td><span class="tag ${f.status}">${f.status}</span></td><td>${f.epochs.length} / ${s.epochs}</td>
     <td>${r?r.err0.toFixed(1)+'°':last?'<span class="mut">'+last.err0.toFixed(1)+'° (şu an)</span>':'–'}</td><td>${r?r.acc10.toFixed(3):'–'}</td><td>${r?r.acc45.toFixed(3):'–'}</td>
     <td>${r?r.err_all.toFixed(1)+'°':'–'}</td><td>${r?r.n:'–'}</td></tr>`}).join('');
-  document.getElementById('folds').innerHTML=F.map(([k,f])=>`<div class="card"><h2>kat ${k} dışarıda <span class="tag ${f.status}">${f.status}</span></h2>
+  document.getElementById('folds').innerHTML=F.map(([k,f])=>`<div class="card"><h2>${f.label} <span class="tag ${f.status}">${f.status}</span></h2>
    ${chart(f.epochs,s.epochs,s.fixed)}<div class="leg"><span style="background:${css('--a')}"></span>0° hata<span style="background:${css('--b')}"></span>12 açı hata<span style="background:${css('--mut')}"></span>kayıp (sağ eksen)</div></div>`).join('');
   document.getElementById('tail').textContent=s.log_tail.join('\n');
   trap(s.trap);

@@ -106,7 +106,7 @@ TTA_DEG = (0.0, 10.0, 20.0, 30.0)     # F2-11: C8 eşdeğer ağda 45°'nin katla
 
 def _net(model: str):
     import re
-    base = re.sub(r"_s\d+$", "", model)          # tohum eki (55_m1c_train.py --seeds)
+    base = re.sub(r"(_s\d+)?(_loro\d+|_dev7)?$", "", model)   # tohum / LORO / dev7 ekleri (55_m1c_train.py)
     _lr, cfg, pool = (C55.CONFIGS_GERCEK[base] if base in C55.CONFIGS_GERCEK else C55.CONFIGS_V2[base][:3])
     net = M.C8RelRot(sat_pool=pool).cuda()
     net.load_state_dict(torch.load(f"cache/models/m1c_{model}.pt", map_location="cuda")["state_dict"])
