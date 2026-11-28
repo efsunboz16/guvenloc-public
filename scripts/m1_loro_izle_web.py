@@ -1,14 +1,20 @@
-"""Faz 8 F8-1b — M1-C LORO eğitimi (logs/m1c_loro_zincir.sh) için tarayıcı paneli, yalnızca okur.
+"""Faz 8 arka plan işleri için tarayıcı paneli, yalnızca okur: M1-C LORO eğitimi (F8-1b, logs/m1c_loro_zincir.sh)
+ve tuzak hattı (§4b, logs/trap_zincir.sh → logs/g2_sonra.sh: önbellek → RANSAC → hacim → M1 dönmesi → G2 LORO).
 
   python scripts/m1_loro_izle_web.py            # http://127.0.0.1:8766 (yalnız bu makine)
 
-Kaynaklar: logs/m1c_loro.log (epoch satırları), results/faz8/m1c_loro.json (biten katlar), nvidia-smi, pgrep.
+Kaynaklar: logs/m1c_loro.log (epoch satırları), results/faz8/m1c_loro.json (biten katlar), cache/trap_v1 (dosya
+sayısı, bölge başına), data/pairs/trap_v1.csv (beklenen), adımların çıktı dosyaları, logs/trap.log, logs/g2.log,
+nvidia-smi, pgrep. Hız geçmişi sunucu açıkken bellekte tutulur (sunucu yeniden başlarsa sıfırlanır).
 Sayfa 5 saniyede bir /api/state'i okur. Dışarıdaki bölgenin eğrisi yalnız izleme içindir: seçim yok, 9. epoch alınır.
 """
 from __future__ import annotations
 
 import argparse
+import collections
+import csv
 import json
+import os
 import re
 import subprocess
 import time
@@ -20,6 +26,18 @@ LOG = ROOT / "logs/m1c_loro.log"
 RES = ROOT / "results/faz8/m1c_loro.json"
 TRAP_LOG = ROOT / "logs/trap.log"
 TRAP = re.compile(r"kare (\d+)/(\d+) \| \d+ dosya \| ([\d.]+) s/dosya \| kalan ≈ ([\d.]+ \S+)")
+G2_LOG = ROOT / "logs/g2.log"
+TRAP_CACHE = ROOT / "cache/trap_v1"
+TRAP_PAIRS = ROOT / "data/pairs/trap_v1.csv"
+TRAP_STEPS = [  # (ad, bitti sayılması için gereken dosyalar)
+    ("önbellek (RoMa, 4 yön)", [TRAP_CACHE / "MANIFEST.csv"]),
+    ("RANSAC öznitelikleri", [ROOT / f"results/faz1/baselines/feats_trap_v1_{s}_px5.csv" for s in ("train", "calib")]),
+    ("hacim öznitelikleri", [ROOT / f"results/faz3/m2/vol_feats_trap_v1_{s}.csv" for s in ("train", "calib")]),
+    ("M1-C dönmesi (calib)", [ROOT / "results/faz8/trap_m1_rot_calib.csv"]),
+    ("G2 LORO (87)", [ROOT / "results/faz8/loro_v2_m3.json"]),
+]
+_HIST: collections.deque = collections.deque(maxlen=720)       # (zaman, dosya sayısı), 5 s → 1 saat
+_EXPECTED: dict = {}
 FOLDS = ["01", "04", "05", "08", "09", "10", "11"]
 EPOCHS, FIXED = 12, 9
 START = re.compile(r"deney \S+_loro(\d\d) başlıyor")
@@ -43,19 +61,51 @@ def running() -> bool:
     return subprocess.run(["pgrep", "-f", "m1c_loro_zincir.sh"], capture_output=True, check=False).returncode == 0
 
 
+def _alive(pattern: str) -> bool:
+    return subprocess.run(["pgrep", "-f", pattern], capture_output=True, check=False).returncode == 0
+
+
+def _expected() -> dict:
+    if not _EXPECTED and TRAP_PAIRS.exists():
+        with TRAP_PAIRS.open(encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                _EXPECTED[r["region"]] = _EXPECTED.get(r["region"], 0) + 4          # 4 yön
+    return _EXPECTED
+
+
 def trap_state() -> dict:
-    """Faz 8 §4b tuzak hattı (logs/trap_zincir.sh): önbellek ilerlemesi ve sonraki adımlar."""
-    if not TRAP_LOG.exists():
+    """Faz 8 §4b tuzak hattı: bölge başına önbellek dosyaları, adımlar, hız geçmişi, günlük kuyruğu."""
+    exp = _expected()
+    if not exp:
         return {"status": "yok"}
-    text = TRAP_LOG.read_text(encoding="utf-8", errors="replace")
+    have = dict.fromkeys(exp, 0)
+    if TRAP_CACHE.exists():
+        with os.scandir(TRAP_CACHE) as it:
+            for e in it:
+                if e.name.endswith(".npz") and e.name[:2] in have:
+                    have[e.name[:2]] += 1
+    n, total = sum(have.values()), sum(exp.values())
+    now = time.time()
+    if not _HIST or _HIST[-1][1] != n or now - _HIST[-1][0] >= 60:
+        _HIST.append((now, n))
+    win = [h for h in _HIST if now - h[0] <= 600]                      # son 10 dk
+    rate = (win[-1][1] - win[0][1]) / (win[-1][0] - win[0][0]) if len(win) >= 2 and win[-1][0] > win[0][0] else None
+    text = TRAP_LOG.read_text(encoding="utf-8", errors="replace") if TRAP_LOG.exists() else ""
+    g2 = G2_LOG.read_text(encoding="utf-8", errors="replace") if G2_LOG.exists() else ""
+    steps = [{"name": nm, "done": all(f.exists() for f in fs)} for nm, fs in TRAP_STEPS]
+    cur = next((i for i, x in enumerate(steps) if not x["done"]), None)
+    chain = _alive("trap_zincir.sh") or _alive("g2_sonra.sh") or _alive("87_trap_loro.py")
+    for i, x in enumerate(steps):
+        x["status"] = "bitti" if x["done"] else ("sürüyor" if i == cur and chain else
+                                                  ("durdu" if i == cur else "bekliyor"))
     m = list(TRAP.finditer(text))
-    alive = subprocess.run(["pgrep", "-f", "trap_zincir.sh"], capture_output=True, check=False).returncode == 0
-    st = {"status": "bitti" if "TRAP_BITTI" in text else ("çalışıyor" if alive else "durdu"),
-          "step": "öznitelikler" if "bitti:" in text else "önbellek"}
-    if m:
-        x = m[-1]
-        st |= {"done": int(x.group(1)), "total": int(x.group(2)), "s_per_file": float(x.group(3)), "left": x.group(4)}
-    return st
+    left = (total - n) / rate if rate and rate > 0 and n < total else None
+    tail = [ln for ln in (text + "\n" + g2).splitlines() if ln.strip() and "apszKnown" not in ln][-8:]
+    return {"status": "bitti" if "G2_BITTI" in g2 else ("çalışıyor" if chain else "durdu"),
+            "done": n, "total": total, "regions": [[r, {"have": have[r], "exp": exp[r]}] for r in sorted(exp)],
+            "rate_per_min": rate * 60 if rate is not None else None, "left_s": left,
+            "s_per_file_log": float(m[-1].group(3)) if m else None, "steps": steps,
+            "hist": [[round(t - now), c] for t, c in _HIST], "tail": tail}
 
 
 def state() -> dict:
@@ -93,7 +143,7 @@ def state() -> dict:
 
 
 PAGE = r"""<!doctype html><html lang="tr"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>M1-C LORO eğitimi</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Faz 8 — arka plan işleri</title>
 <style>
 :root{--bg:#fafaf9;--fg:#1c1917;--mut:#78716c;--card:#fff;--line:#e7e5e4;--a:#2563eb;--b:#ea580c;--c:#16a34a;--warn:#dc2626}
 @media(prefers-color-scheme:dark){:root{--bg:#1c1917;--fg:#f5f5f4;--mut:#a8a29e;--card:#292524;--line:#44403c;--a:#60a5fa;--b:#fb923c;--c:#4ade80;--warn:#f87171}}
@@ -114,12 +164,23 @@ svg{width:100%;height:170px;display:block}svg text{fill:var(--mut);font-size:10p
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right}
 th:first-child,td:first-child{text-align:left}pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;overflow:auto;font-size:12px}
 </style></head><body><main>
-<h1>M1-C LORO eğitimi (Faz 8, F8-1b)</h1>
+<h1>Faz 8 — arka plan işleri</h1>
+<nav class="mut" style="margin:2px 0 6px"><a href="#egitim">M1-C LORO eğitimi</a> · <a href="#tuzak">tuzak hattı (§4b → G2)</a></nav>
+<h2 id="egitim" style="font-size:17px;margin:16px 0 2px">M1-C LORO eğitimi (F8-1b)</h2>
 <div class="mut">D2_olcek_rot90, tohum 0, 12 epoch çizelgesi, <b>9. epoch ağırlığı alınır</b> — dışarıdaki bölgenin eğrisi yalnız izleme içindir, seçim yapılmaz. <span id="now"></span></div>
 <div class="top" id="kpis"></div>
 <div class="card" style="margin-bottom:12px"><table id="tbl"></table></div>
 <div class="grid" id="folds"></div>
-<h3>Günlük (son satırlar)</h3><pre id="tail"></pre>
+<h3>Eğitim günlüğü (son satırlar)</h3><pre id="tail"></pre>
+<h2 id="tuzak" style="font-size:17px;margin:22px 0 2px">Tuzak hattı (§4b → G2)</h2>
+<div class="mut">Bölge içi tuzak karoları (GNSS önceliğinden ≥ 2,8 km): RoMa önbelleği 4 yön → RANSAC → hacim → calib'de M1-C dönmesi → G2 LORO (87). Önbellek bölge başına diskteki dosyalardan sayılır.</div>
+<div class="top" id="tkpis"></div>
+<div class="card" style="margin-bottom:12px" id="tsteps"></div>
+<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(520px,1fr))">
+ <div class="card"><h2>bölge başına önbellek</h2><div id="tregions"></div></div>
+ <div class="card"><h2>ilerleme (son 1 saat, panel açıkken)</h2><div id="thist"></div></div>
+</div>
+<h3>Tuzak hattı günlüğü (son satırlar)</h3><pre id="ttail"></pre>
 </main><script>
 const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const hms=s=>s==null?'–':`${Math.floor(s/3600)} sa ${Math.round(s%3600/60)} dk`;
@@ -141,6 +202,32 @@ function chart(eps,E,F){
    <path d="${path(e=>e.err0,ye)}" fill="none" stroke="${css('--a')}" stroke-width="2"/>
    ${dots(e=>e.err0,ye,css('--a'))}${dots(e=>e.err_all,ye,css('--b'))}</svg>`;
 }
+function histChart(h){
+  const W=520,H=170,L=46,R=10,T=10,B=22,w=W-L-R,hh=H-T-B;
+  if(h.length<2)return `<svg viewBox="0 0 ${W} ${H}"><text x="${W/2}" y="${H/2}" text-anchor="middle">veri birikiyor (panel açık kaldıkça dolar)</text></svg>`;
+  const t0=Math.min(...h.map(x=>x[0])),c0=Math.min(...h.map(x=>x[1])),c1=Math.max(...h.map(x=>x[1]));
+  const x=t=>L+(t-t0)/((0-t0)||1)*w,y=c=>T+hh-(c-c0)/((c1-c0)||1)*hh;
+  const d=h.map((p,i)=>`${i?'L':'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('');
+  let g='';for(const f of [0,0.5,1]){const c=Math.round(c0+f*(c1-c0));g+=`<line x1="${L}" x2="${W-R}" y1="${y(c)}" y2="${y(c)}" stroke="${css('--line')}"/><text x="${L-4}" y="${y(c)+3}" text-anchor="end">${c}</text>`}
+  g+=`<text x="${L}" y="${H-6}">${Math.round(t0/60)} dk</text><text x="${W-R}" y="${H-6}" text-anchor="end">şimdi</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}">${g}<path d="${d}" fill="none" stroke="${css('--b')}" stroke-width="2"/></svg><div class="leg">y: önbellekteki dosya sayısı (çift × yön)</div>`;
+}
+function trap(t){
+  if(!t||t.status=='yok'){document.getElementById('tkpis').innerHTML='<div class="kpi">durum<b>başlamadı</b></div>';return}
+  const pct=100*t.done/t.total, col=t.status=='bitti'?css('--c'):t.status=='çalışıyor'?css('--b'):css('--warn');
+  document.getElementById('tkpis').innerHTML=`
+   <div class="kpi">durum<b style="color:${col}">${t.status}</b></div>
+   <div class="kpi">önbellek<b>${t.done.toLocaleString('tr')} / ${t.total.toLocaleString('tr')}</b><span class="mut">dosya (%${pct.toFixed(1)})</span><div class="bar"><i style="width:${pct}%;background:${css('--b')}"></i></div></div>
+   <div class="kpi">hız (son 10 dk)<b>${t.rate_per_min!=null?t.rate_per_min.toFixed(0)+' /dk':'–'}</b><span class="mut">${t.s_per_file_log?'günlük: '+t.s_per_file_log+' s/dosya':''}</span></div>
+   <div class="kpi">önbellek kalan<b>${t.done>=t.total?'bitti':hms(t.left_s)}</b><span class="mut">sonra öznitelikler + G2 (≈ 15–25 dk)</span></div>`;
+  document.getElementById('tsteps').innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+t.steps.map((x,i)=>
+    `${i?'<span class="mut">→</span>':''}<span class="tag ${x.status=='bitti'?'bitti':x.status=='sürüyor'?'eğitiliyor':x.status=='durdu'?'durdu':''}">${i+1}. ${x.name} · ${x.status}</span>`).join('')+'</div>';
+  document.getElementById('tregions').innerHTML='<table>'+t.regions.map(([r,v])=>{const p=v.exp?100*v.have/v.exp:0;
+    return `<tr><td style="width:40px">${r}</td><td><div class="bar" style="margin:0"><i style="width:${p}%;background:${p>=100?css('--c'):css('--b')}"></i></div></td><td style="width:140px">${v.have} / ${v.exp}</td></tr>`}).join('')+
+    '</table><div class="leg" style="margin-top:6px">05: 117 kare (harita küçük), 10: tuzak yok → Faz 6 eşiği (F8-2a).</div>';
+  document.getElementById('thist').innerHTML=histChart(t.hist);
+  document.getElementById('ttail').textContent=t.tail.join('\n');
+}
 async function tick(){
   let s;try{s=await (await fetch('/api/state')).json()}catch(e){document.getElementById('now').textContent='— sunucuya ulaşılamıyor';return}
   document.getElementById('now').textContent='· güncellendi '+s.now;
@@ -152,7 +239,6 @@ async function tick(){
    <div class="kpi">katlar<b>${done} / ${F.length}</b><div class="bar"><i style="width:${100*done/F.length}%"></i></div></div>
    <div class="kpi">epoch (toplam)<b>${epDone} / ${epAll}</b><div class="bar"><i style="width:${100*epDone/epAll}%"></i></div></div>
    <div class="kpi">kalan süre (tahmini)<b>${hms(s.eta_s)}</b><span class="mut">${s.per_epoch_s?Math.round(s.per_epoch_s)+' s/epoch':''}</span></div>
-   <div class="kpi">tuzak hattı (§4b)<b>${s.trap.status}</b><span class="mut">${s.trap.total?s.trap.step+' · '+s.trap.done+' / '+s.trap.total+' kare · kalan ≈ '+s.trap.left:''}</span>${s.trap.total?`<div class="bar"><i style="width:${100*s.trap.done/s.trap.total}%;background:${css('--b')}"></i></div>`:''}</div>
    <div class="kpi">GPU<b>${g.util??'–'}%</b><span class="mut">${g.mem?(g.mem/1024).toFixed(1)+' / '+(g.total/1024).toFixed(0)+' GB · '+g.temp+' °C':''}</span></div>`;
   document.getElementById('tbl').innerHTML='<tr><th>dışarıdaki bölge</th><th>durum</th><th>epoch</th><th>0° medyan hata</th><th>≤ 10°</th><th>≤ 45°</th><th>12 açı medyan</th><th>n</th></tr>'+
    F.map(([k,f])=>{const r=f.result,last=f.epochs[f.epochs.length-1];return `<tr><td>${k}</td><td><span class="tag ${f.status}">${f.status}</span></td><td>${f.epochs.length} / ${s.epochs}</td>
@@ -161,6 +247,7 @@ async function tick(){
   document.getElementById('folds').innerHTML=F.map(([k,f])=>`<div class="card"><h2>kat ${k} dışarıda <span class="tag ${f.status}">${f.status}</span></h2>
    ${chart(f.epochs,s.epochs,s.fixed)}<div class="leg"><span style="background:${css('--a')}"></span>0° hata<span style="background:${css('--b')}"></span>12 açı hata<span style="background:${css('--mut')}"></span>kayıp (sağ eksen)</div></div>`).join('');
   document.getElementById('tail').textContent=s.log_tail.join('\n');
+  trap(s.trap);
 }
 tick();setInterval(tick,5000);
 </script></body></html>"""
