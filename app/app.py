@@ -34,10 +34,10 @@ def frame_slider(rid):
     return gr.update(minimum=fr[0], maximum=fr[-1], value=fr[len(fr) // 3], step=1)
 
 
-def run_single(rid, num, upload):
+def run_single(rid, num, upload, crop):
     fr = C.frames_of(rid)
     num = min(fr, key=lambda x: abs(x - int(num)))
-    return engine().single(rid, num, upload)
+    return engine().single(rid, num, upload, float(crop))
 
 
 def load_flight(rid):
@@ -73,13 +73,15 @@ def build() -> gr.Blocks:
                     n1 = gr.Slider(fr[0], fr[-1], value=fr[len(fr) // 3], step=1, label="Kare numarası")
                     up = gr.Image(label="İsteğe bağlı: kendi drone görüntün (karo: seçili karenin uydu karosu)",
                                   type="numpy", height=200)
+                    cr = gr.Slider(15, 100, value=100, step=5, label="Kırpma: karenin merkezinden kullanılan oran (%)",
+                                   info="Yeniden boyutlandırma yok; %50 = kenarların yarısı (alanın ¼'ü). Dar görüş alanı deneyi.")
                     b1 = gr.Button("Konumlandır", variant="primary")
                     th1 = gr.Image(label="Drone karesi", interactive=False, height=240)
                 with gr.Column(scale=2):
                     im1 = gr.Image(label="Uydu karosu: tahmin, güven dairesi, GT", interactive=False, height=640)
                     md1 = gr.Markdown()
             r1.change(frame_slider, r1, n1)
-            b1.click(run_single, [r1, n1, up], [im1, th1, md1])
+            b1.click(run_single, [r1, n1, up, cr], [im1, th1, md1])
         with gr.Tab("Mod 2 — uçuş"):
             with gr.Row():
                 with gr.Column(scale=1):

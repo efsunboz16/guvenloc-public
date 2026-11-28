@@ -77,7 +77,10 @@ class Engine:
                                                     seed=0), rc["n_matches"])
         self.m1 = _load("m3s67_app", "scripts/67_m3_pipeline.py").M1Live(self.params["m1_model"])
 
-    def single(self, rid: str, num: int, upload: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, str]:
+    def single(self, rid: str, num: int, upload: np.ndarray | None = None,
+               crop_pct: float = 100.0) -> tuple[np.ndarray, np.ndarray, str]:
+        """crop_pct < 100: drone karesinin MERKEZİNDEN, yeniden boyutlandırmadan kırpılmış parçası kullanılır (piksel
+        başına metre aynı kalır → ölçek s geçerli; tahmin edilen nokta parçanın merkezi = karenin merkezi = GT)."""
         r = pairs().loc[f"{rid}_{num:04d}_pos"]
         reg = region(r.tile_region)
         t0 = time.perf_counter()
@@ -88,17 +91,32 @@ class Engine:
         else:
             rgb = cv2.cvtColor(cv2.imread(str(DATA / r.drone_path)), cv2.COLOR_BGR2RGB)
             bgr4 = cv2.imread(str(DATA / r.drone_path), cv2.IMREAD_REDUCED_COLOR_4)
+        crop = float(crop_pct) / 100.0
+        if crop < 0.999:
+            h, w = rgb.shape[:2]
+            ch, cw = max(32, round(h * crop)), max(32, round(w * crop))
+            y0, x0 = (h - ch) // 2, (w - cw) // 2
+            rgb = np.ascontiguousarray(rgb[y0:y0 + ch, x0:x0 + cw])
+            bgr4 = cv2.resize(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
         tile = np.ascontiguousarray(crop_square_m(reg, r.tile_lat, r.tile_lon, r.tile_size_m, int(r.tile_px))[..., :3])
+        mpp = r.tile_size_m / r.tile_px
         probs = self.m1(bgr4, crop_square_m(reg, r.tile_lat, r.tile_lon, r.tile_size_m, 513))
         dcs = self.loc.localize(rgb, tile, float(r.scale_s), float(r.tile_size_m), rot_probs=probs,
                                 geo={"tile_lat": r.tile_lat, "tile_lon": r.tile_lon})
         ms = 1000 * (time.perf_counter() - t0)
-        mpp = r.tile_size_m / r.tile_px
         img = tile.copy()
         ok = np.isfinite(dcs.xy[0])
         col = GREEN if dcs.accept else RED
         th = max(2, int(r.tile_px / 400))
         gx, gy = int(np.rint(r.gt_x)), int(np.rint(r.gt_y))
+        if upload is None:                                          # kullanılan parçanın GT ayak izi (yönüyle)
+            k = r.drone_m_per_px / mpp
+            hh, ww = rgb.shape[:2]
+            c = np.array([[-ww / 2, -hh / 2], [ww / 2, -hh / 2], [ww / 2, hh / 2], [-ww / 2, hh / 2]]) * k
+            t = np.radians(r.gt_heading)
+            pts = (c @ np.array([[np.cos(t), np.sin(t)], [-np.sin(t), np.cos(t)]]) + [r.gt_x, r.gt_y]).astype(np.int32)
+            cv2.polylines(img, [pts], True, WHITE, th, cv2.LINE_AA)
+            cv2.line(img, tuple(pts[0]), tuple(pts[1]), (255, 220, 0), th + 1, cv2.LINE_AA)   # görüntünün üst kenarı
         cv2.drawMarker(img, (gx, gy), WHITE, cv2.MARKER_TILTED_CROSS, 18 * th, th + 1)
         if ok:
             x, y = int(np.rint(dcs.xy[0])), int(np.rint(dcs.xy[1]))
@@ -111,8 +129,11 @@ class Engine:
         thumb = cv2.resize(rgb, (640, int(640 * rgb.shape[0] / rgb.shape[1])), interpolation=cv2.INTER_AREA)
         lat, lon = dcs.latlon if dcs.latlon else (float("nan"), float("nan"))
         md = (f"### {'✅ KABUL' if dcs.accept else '⛔ RET'} — {rid} kare {num}"
-              f"{' (yüklenen görüntü)' if upload is not None else ''}\n\n"
+              f"{' (yüklenen görüntü)' if upload is not None else ''}"
+              f"{f' — merkezden %{crop_pct:.0f} kırpılmış' if crop < 0.999 else ''}\n\n"
               f"| | |\n|---|---|\n"
+              f"| kullanılan görüntü | {rgb.shape[1]} × {rgb.shape[0]} px"
+              f" ≈ {rgb.shape[1] * r.drone_m_per_px:.0f} × {rgb.shape[0] * r.drone_m_per_px:.0f} m (ölçek seçili kareden) |\n"
               f"| konum (enlem, boylam) | {lat:.6f}, {lon:.6f} |\n"
               f"| yön (görüntü üstü, pusula) | {dcs.theta:.1f}° |\n"
               f"| güven yarıçapı q̂·σ̂ | {dcs.radius_m:.0f} m (σ̂ = {dcs.sigma_hat:.1f} m) |\n"
@@ -122,7 +143,8 @@ class Engine:
               f"| hata (GT'ye, bilgi) | {err:.1f} m — GT {'yarıçap içinde' if err <= dcs.radius_m else 'yarıçap dışında'} |\n"
               f"| süre | {ms:.0f} ms |\n\n"
               "Haritada: beyaz × = GT (GPS), nokta + ok = tahmin ve yön, daire = %90 hedefli güven bölgesi "
-              "(yeşil kabul, kırmızı ret). Karo, veri kümesindeki pozitif çiftin uydu karosu.")
+              "(yeşil kabul, kırmızı ret); beyaz dörtgen = kullanılan görüntünün gerçek ayak izi (sarı kenar = görüntünün üstü). "
+              "Karo, veri kümesindeki pozitif çiftin uydu karosu.")
         return img, thumb, md
 
 
