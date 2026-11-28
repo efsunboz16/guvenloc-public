@@ -1,0 +1,180 @@
+"""Faz 8 F8-1b — M1-C LORO eğitimi (logs/m1c_loro_zincir.sh) için tarayıcı paneli, yalnızca okur.
+
+  python scripts/m1_loro_izle_web.py            # http://127.0.0.1:8766 (yalnız bu makine)
+
+Kaynaklar: logs/m1c_loro.log (epoch satırları), results/faz8/m1c_loro.json (biten katlar), nvidia-smi, pgrep.
+Sayfa 5 saniyede bir /api/state'i okur. Dışarıdaki bölgenin eğrisi yalnız izleme içindir: seçim yok, 9. epoch alınır.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LOG = ROOT / "logs/m1c_loro.log"
+RES = ROOT / "results/faz8/m1c_loro.json"
+FOLDS = ["01", "04", "05", "08", "09", "10", "11"]
+EPOCHS, FIXED = 12, 9
+START = re.compile(r"deney \S+_loro(\d\d) başlıyor")
+EPOCH = re.compile(r"deney \S+_loro(\d\d) epoch (\d+): kayıp ([\d.]+), val medyan hata \(12 açı\) ([\d.]+)°, "
+                   r"\(0°\) ([\d.]+)° \[(\d+) s\]")
+DONE = re.compile(r"deney \S+_loro(\d\d) bitti: .*medyan hata \(0°\) ([\d.]+)°, ≤10° ([\d.]+), ≤45° ([\d.]+), "
+                  r"12 açı ([\d.]+)° \(n (\d+)\)")
+
+
+def gpu() -> dict:
+    try:
+        q = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+                            "--format=csv,noheader,nounits"], check=False, capture_output=True, text=True,
+                           timeout=3).stdout.split(",")
+        return {"util": int(q[0]), "mem": int(q[1]), "total": int(q[2]), "temp": int(q[3])}
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return {}
+
+
+def running() -> bool:
+    return subprocess.run(["pgrep", "-f", "m1c_loro_zincir.sh"], capture_output=True, check=False).returncode == 0
+
+
+def state() -> dict:
+    folds = {f: {"status": "bekliyor", "epochs": [], "result": None} for f in FOLDS}
+    text = LOG.read_text(encoding="utf-8", errors="replace") if LOG.exists() else ""
+    current = None
+    for line in text.splitlines():
+        if m := START.search(line):
+            current = m.group(1)
+            folds[current]["status"] = "eğitiliyor"
+            folds[current]["epochs"] = []
+        elif m := EPOCH.search(line):
+            f = m.group(1)
+            folds[f]["epochs"].append({"epoch": int(m.group(2)), "loss": float(m.group(3)),
+                                       "err_all": float(m.group(4)), "err0": float(m.group(5)),
+                                       "sec": int(m.group(6))})
+        elif m := DONE.search(line):
+            f = m.group(1)
+            folds[f]["status"] = "bitti"
+            folds[f]["result"] = {"err0": float(m.group(2)), "acc10": float(m.group(3)),
+                                  "acc45": float(m.group(4)), "err_all": float(m.group(5)), "n": int(m.group(6))}
+    alive = running()
+    if current and folds[current]["status"] == "eğitiliyor" and not alive:
+        folds[current]["status"] = "durdu"
+    done_secs = [x["epochs"][-1]["sec"] for x in folds.values() if x["status"] == "bitti" and x["epochs"]]
+    all_ep = [e for x in folds.values() for e in x["epochs"]]
+    per_epoch = (sum(done_secs) / (EPOCHS * len(done_secs)) if done_secs
+                 else (all_ep[-1]["sec"] / all_ep[-1]["epoch"] if all_ep else None))
+    left_epochs = sum(EPOCHS - len(x["epochs"]) for x in folds.values() if x["status"] in ("bekliyor", "eğitiliyor"))
+    eta = per_epoch * left_epochs if per_epoch and alive else None
+    return {"folds": folds, "order": FOLDS, "current": current, "running": alive, "finished": "M1_LORO_BITTI" in text,
+            "eta_s": eta, "per_epoch_s": per_epoch, "gpu": gpu(), "now": time.strftime("%H:%M:%S"),
+            "log_tail": text.splitlines()[-6:], "epochs": EPOCHS, "fixed": FIXED,
+            "json_exists": RES.exists()}
+
+
+PAGE = r"""<!doctype html><html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>M1-C LORO eğitimi</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--mut:#78716c;--card:#fff;--line:#e7e5e4;--a:#2563eb;--b:#ea580c;--c:#16a34a;--warn:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1917;--fg:#f5f5f4;--mut:#a8a29e;--card:#292524;--line:#44403c;--a:#60a5fa;--b:#fb923c;--c:#4ade80;--warn:#f87171}}
+body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:1180px;margin:0 auto;padding:20px}
+h1{font-size:20px;margin:0 0 4px}.mut{color:var(--mut)}
+.top{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:150px}
+.kpi b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--a)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.card h2{font-size:15px;margin:0;display:flex;justify-content:space-between}
+.tag{font-size:12px;padding:1px 8px;border-radius:9px;border:1px solid var(--line)}
+.tag.eğitiliyor{color:var(--a);border-color:var(--a)}.tag.bitti{color:var(--c);border-color:var(--c)}.tag.durdu{color:var(--warn);border-color:var(--warn)}
+svg{width:100%;height:170px;display:block}svg text{fill:var(--mut);font-size:10px}
+.leg{font-size:12px;color:var(--mut)}.leg span{display:inline-block;width:10px;height:3px;vertical-align:middle;margin:0 4px 0 10px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;overflow:auto;font-size:12px}
+</style></head><body><main>
+<h1>M1-C LORO eğitimi (Faz 8, F8-1b)</h1>
+<div class="mut">D2_olcek_rot90, tohum 0, 12 epoch çizelgesi, <b>9. epoch ağırlığı alınır</b> — dışarıdaki bölgenin eğrisi yalnız izleme içindir, seçim yapılmaz. <span id="now"></span></div>
+<div class="top" id="kpis"></div>
+<div class="card" style="margin-bottom:12px"><table id="tbl"></table></div>
+<div class="grid" id="folds"></div>
+<h3>Günlük (son satırlar)</h3><pre id="tail"></pre>
+</main><script>
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const hms=s=>s==null?'–':`${Math.floor(s/3600)} sa ${Math.round(s%3600/60)} dk`;
+function chart(eps,E,F){
+  const W=360,H=170,L=34,R=34,T=10,B=22,w=W-L-R,h=H-T-B;
+  if(!eps.length)return `<svg viewBox="0 0 ${W} ${H}"><text x="${W/2}" y="${H/2}" text-anchor="middle">henüz epoch yok</text></svg>`;
+  const errMax=Math.max(45,...eps.map(e=>Math.max(e.err0,e.err_all)));
+  const lossMin=Math.min(...eps.map(e=>e.loss)),lossMax=Math.max(...eps.map(e=>e.loss));
+  const x=ep=>L+(ep-1)/(E-1)*w,ye=v=>T+h-v/errMax*h,yl=v=>T+h-(v-lossMin)/((lossMax-lossMin)||1)*h;
+  const path=(f,y)=>eps.map((e,i)=>`${i?'L':'M'}${x(e.epoch).toFixed(1)},${y(f(e)).toFixed(1)}`).join('');
+  let g='';for(const v of [0,10,20,45].filter(v=>v<=errMax)){g+=`<line x1="${L}" x2="${W-R}" y1="${ye(v)}" y2="${ye(v)}" stroke="${css('--line')}" ${v==10?'stroke-dasharray="4 3"':''}/><text x="${L-4}" y="${ye(v)+3}" text-anchor="end">${v}°</text>`}
+  for(let ep=1;ep<=E;ep++)g+=`<text x="${x(ep)}" y="${H-6}" text-anchor="middle">${ep}</text>`;
+  g+=`<line x1="${x(F)}" x2="${x(F)}" y1="${T}" y2="${T+h}" stroke="${css('--c')}" stroke-dasharray="3 3"/><text x="${x(F)+3}" y="${T+9}" style="fill:${css('--c')}">alınan</text>`;
+  g+=`<text x="${W-R+4}" y="${T+8}">${lossMax.toFixed(2)}</text><text x="${W-R+4}" y="${T+h}">${lossMin.toFixed(2)}</text>`;
+  const dots=(f,y,c)=>eps.map(e=>`<circle cx="${x(e.epoch)}" cy="${y(f(e))}" r="2.5" fill="${c}"><title>epoch ${e.epoch}: ${f(e).toFixed(2)}</title></circle>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}">${g}
+   <path d="${path(e=>e.loss,yl)}" fill="none" stroke="${css('--mut')}" stroke-width="1.2" stroke-dasharray="2 2"/>
+   <path d="${path(e=>e.err_all,ye)}" fill="none" stroke="${css('--b')}" stroke-width="2"/>
+   <path d="${path(e=>e.err0,ye)}" fill="none" stroke="${css('--a')}" stroke-width="2"/>
+   ${dots(e=>e.err0,ye,css('--a'))}${dots(e=>e.err_all,ye,css('--b'))}</svg>`;
+}
+async function tick(){
+  let s;try{s=await (await fetch('/api/state')).json()}catch(e){document.getElementById('now').textContent='— sunucuya ulaşılamıyor';return}
+  document.getElementById('now').textContent='· güncellendi '+s.now;
+  const F=s.order.map(k=>[k,s.folds[k]]),done=F.filter(([,f])=>f.status=='bitti').length;
+  const epDone=F.reduce((a,[,f])=>a+f.epochs.length,0),epAll=F.length*s.epochs;
+  const g=s.gpu||{};
+  document.getElementById('kpis').innerHTML=`
+   <div class="kpi">durum<b style="color:${s.finished?css('--c'):s.running?css('--a'):css('--warn')}">${s.finished?'bitti':s.running?'çalışıyor':'çalışmıyor'}</b></div>
+   <div class="kpi">katlar<b>${done} / ${F.length}</b><div class="bar"><i style="width:${100*done/F.length}%"></i></div></div>
+   <div class="kpi">epoch (toplam)<b>${epDone} / ${epAll}</b><div class="bar"><i style="width:${100*epDone/epAll}%"></i></div></div>
+   <div class="kpi">kalan süre (tahmini)<b>${hms(s.eta_s)}</b><span class="mut">${s.per_epoch_s?Math.round(s.per_epoch_s)+' s/epoch':''}</span></div>
+   <div class="kpi">GPU<b>${g.util??'–'}%</b><span class="mut">${g.mem?(g.mem/1024).toFixed(1)+' / '+(g.total/1024).toFixed(0)+' GB · '+g.temp+' °C':''}</span></div>`;
+  document.getElementById('tbl').innerHTML='<tr><th>dışarıdaki bölge</th><th>durum</th><th>epoch</th><th>0° medyan hata</th><th>≤ 10°</th><th>≤ 45°</th><th>12 açı medyan</th><th>n</th></tr>'+
+   F.map(([k,f])=>{const r=f.result,last=f.epochs[f.epochs.length-1];return `<tr><td>${k}</td><td><span class="tag ${f.status}">${f.status}</span></td><td>${f.epochs.length} / ${s.epochs}</td>
+    <td>${r?r.err0.toFixed(1)+'°':last?'<span class="mut">'+last.err0.toFixed(1)+'° (şu an)</span>':'–'}</td><td>${r?r.acc10.toFixed(3):'–'}</td><td>${r?r.acc45.toFixed(3):'–'}</td>
+    <td>${r?r.err_all.toFixed(1)+'°':'–'}</td><td>${r?r.n:'–'}</td></tr>`}).join('');
+  document.getElementById('folds').innerHTML=F.map(([k,f])=>`<div class="card"><h2>kat ${k} dışarıda <span class="tag ${f.status}">${f.status}</span></h2>
+   ${chart(f.epochs,s.epochs,s.fixed)}<div class="leg"><span style="background:${css('--a')}"></span>0° hata<span style="background:${css('--b')}"></span>12 açı hata<span style="background:${css('--mut')}"></span>kayıp (sağ eksen)</div></div>`).join('');
+  document.getElementById('tail').textContent=s.log_tail.join('\n');
+}
+tick();setInterval(tick,5000);
+</script></body></html>"""
+
+
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/api/state"):
+            body, ctype = json.dumps(state(), ensure_ascii=False).encode(), "application/json"
+        elif self.path in ("/", "/index.html"):
+            body, ctype = PAGE.encode(), "text/html; charset=utf-8"
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8766)
+    a = ap.parse_args()
+    print(f"M1-C LORO paneli: http://127.0.0.1:{a.port}  (Ctrl+C ile çık)", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
