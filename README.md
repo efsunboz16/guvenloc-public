@@ -44,6 +44,12 @@ Ablasyon (test, 2.177 pozitif kare; tam tablo [ablation_test.md](docs/sonuclar/f
 | + M2 + M3 (tek kare, güvenli) | 0,352 | 208 m | 1 |
 | **+ M4 filtre (tam sistem)** | **0,451** | **28 m** | 1 |
 
+**İkinci değerlendirme (Faz 8, v1.1):** modüller rolleri değiştirilmeden 7 geliştirme bölgesiyle revize edildi,
+ölçütler aynı kalarak yeniden ön-kaydedildi ve aynı test bölgelerinde bir kez daha değerlendirildi. Hiçbir hipotez tam
+sağlanmadı (H1 yön hatası 82,4° → 35,8°, H3 kapsama 0,891 ✓; H4: 199 → 30 m ama p = 0,077, kapsama 0,861 ✗). Revizyonlar
+ilk test sonuçları görülerek yapıldığı için bu bağımsız bir doğrulama değildir; **birincil sonuç yukarıdaki Faz 6'dır.**
+Ayrıntı: [docs/faz8_test.md](docs/faz8_test.md).
+
 Hız (RTX 3090): tam sistem ≈ 684 ms/kare, en çok **3,6 GB GPU belleği** — 8 GB'lık bir kartta çalışır.
 
 ## Demo
@@ -138,6 +144,7 @@ tests/         pytest
 | Faz 4 — M3 conformal, uçtan uca hat | [faz4_m3.md](docs/faz4_m3.md) | v0.3 |
 | Faz 5 — M4 parçacık filtresi | [faz5_m4.md](docs/faz5_m4.md) | v0.4 |
 | Faz 6 — test, ablasyon, hız, prototip, açık kaynak | [faz6_test.md](docs/faz6_test.md) | v1.0 |
+| Faz 8 — revizyon, ikinci ön-kayıtlı değerlendirme | [faz8_test.md](docs/faz8_test.md), [faz8_kararlar.md](docs/faz8_kararlar.md), [faz8_rapor.md](docs/faz8_rapor.md) | v1.1 |
 
 Her faz belgesinde karar tablosu (F*x*-*y*: ne, neden) ve sonuç tabloları var.
 
