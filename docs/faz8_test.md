@@ -27,6 +27,9 @@ sha256'ları ön-kayıttakilerle aynı). Koşu: `scripts/90_ablation.py --v2 --f
 **Sonuç:** Faz 8'de dört hipotezin hiçbiri tam sağlanmadı. H1 (ii) ve H3 (ii) ölçütleri tek başına sağlandı; H4, Faz 6'da
 sağlanmışken Faz 8'de sağlanmadı.
 
+> **Not (etiket):** `results/faz8/final/h2_test.md`'nin son satırındaki "TEST, Faz 6" ifadesi `61_m2_score.py`'deki sabit
+> metinden geliyor (betik dondurulmuş, değiştirilmedi); dosyadaki sayılar Faz 8 (`h2_v4`) sonucudur.
+
 ## Ablasyon (`results/faz8/final/ablation_test.md`)
 
 | # | yöntem | başarı@25 [GA] | başarı@50 | medyan hata | FAR-neg | çağrı/kare | kapsama |
