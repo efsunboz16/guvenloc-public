@@ -40,3 +40,9 @@ logs/
 
 # Sürüm paketi (scripts/95_release.py; GitHub Release eki olarak yayımlanır)
 dist/
+
+# Makale görselleri veri paketi (96_export_figdata.py) — UAV-VisLoc görüntüleri içerir, depoya girmez
+figdata/
+figdata.zip
+# 97_figures.py çıktıları — şekil 1–3, 7 ve S1 UAV-VisLoc görüntüsü içerir
+figures/

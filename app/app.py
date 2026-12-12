@@ -29,6 +29,14 @@ def engine() -> C.Engine:
     return ENGINE
 
 
+def free_range(slider: gr.Slider) -> gr.Slider:
+    """Kaydırıcının aralığı bölge seçilince gr.update ile değişir, ama Gradio 6 sunucu tarafında
+    kaydırıcıyı ilk tanımlanan min/max'a göre denetler ("Value 2 is greater than maximum value 1").
+    Sınır denetimini kapatır; geçerli aralığı arayüz (gr.update) ve işleyiciler (min(...) ile kırpma) belirler."""
+    slider.preprocess = lambda payload: payload
+    return slider
+
+
 def frame_slider(rid):
     fr = C.frames_of(rid)
     return gr.update(minimum=fr[0], maximum=fr[-1], value=fr[len(fr) // 3], step=1)
@@ -48,7 +56,8 @@ def load_flight(rid):
 
 
 def show(rid, k, view):
-    return C.flight_frame(rid, int(k), float(view))
+    n = len(C.flight(rid)["nums"])
+    return C.flight_frame(rid, max(0, min(int(k), n - 1)), float(view))
 
 
 def tick(rid, k, step, view):
@@ -70,7 +79,7 @@ def build() -> gr.Blocks:
                 with gr.Column(scale=1):
                     r1 = gr.Dropdown(regs, value=default, label="Bölge")
                     fr = C.frames_of(default)
-                    n1 = gr.Slider(fr[0], fr[-1], value=fr[len(fr) // 3], step=1, label="Kare numarası")
+                    n1 = free_range(gr.Slider(fr[0], fr[-1], value=fr[len(fr) // 3], step=1, label="Kare numarası"))
                     up = gr.Image(label="İsteğe bağlı: kendi drone görüntün (karo: seçili karenin uydu karosu)",
                                   type="numpy", height=200)
                     cr = gr.Slider(15, 100, value=100, step=5, label="Kırpma: karenin merkezinden kullanılan oran (%)",
@@ -87,7 +96,7 @@ def build() -> gr.Blocks:
                 with gr.Column(scale=1):
                     r2 = gr.Dropdown(regs, value=default, label="Uçuş (bölge)")
                     b2 = gr.Button("Uçuşu yükle (filtre koşulur, ≈ 1–3 s)", variant="primary")
-                    k2 = gr.Slider(0, 1, value=0, step=1, label="Kare (sıra)")
+                    k2 = free_range(gr.Slider(0, 1, value=0, step=1, label="Kare (sıra)"))
                     with gr.Row():
                         play = gr.Button("▶ Oynat")
                         pause = gr.Button("⏸ Duraklat")

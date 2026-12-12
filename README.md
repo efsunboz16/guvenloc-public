@@ -70,6 +70,11 @@ tahmin, yön oku, güven dairesi ve GPS konumu çizilir.
 **Mod 2 — uçuş:** bölge seç, *Uçuşu yükle*, *▶ Oynat*. Haritada GPS ve filtre yörüngesi, parçacık bulutu, güven
 dairesi ve uydu eşleştirmesinin atlandığı kareler görünür (yukarıdaki görsel).
 
+**Rota deneme arayüzü:** `python app/rota_app.py` (http://127.0.0.1:7861). Mod 2'nin oynatıcısını farklı rotalarla
+çalıştırır: orijinal, ters, rastgele parça, rastgele atlama ya da bölgede tamamen yeni bir rastgele rota (adımlar RoMa v2
+ile yeniden hesaplanır, GPU gerekir); kare düşürme oranı ve filtre modu (odometri / sabit hız) seçilebilir. Hiçbir şey
+kaydedilmez.
+
 <sub>Ekran görüntülerindeki drone kareleri ve uydu haritaları UAV-VisLoc veri kümesindendir (Xu vd., 2024; uydu
 haritaları Google Maps kaynaklı) ve yalnız tanıtım amacıyla, atıfla gösterilmiştir.</sub>
 
@@ -113,6 +118,7 @@ Paketi açtıysanız M1 eğitimini (Faz 2) atlayabilirsiniz; çift listesi de pa
 | 5 M4 | `python scripts/70_m4_sequences.py`; `71_m4_measure.py`; `72_m4_filter.py --tune --dry --gamma --traj`; `73_m4_figures.py` | [docs/faz5_m4.md](docs/faz5_m4.md) |
 | 6 test | `python scripts/80_final_prep.py`; `python scripts/81_freeze.py`; `python scripts/90_ablation.py --final` | [docs/faz6_test.md](docs/faz6_test.md) |
 | 6 hız | `python scripts/91_speed.py --n 60` | [speed.md](docs/sonuclar/faz6/speed.md) |
+| makale şekilleri | `python scripts/96_export_figdata.py` (veri ve sonuçların olduğu makinede; `figdata/` paketi), sonra `python scripts/97_figures.py` (`--lang tr` / `--lang en`, `--only 4 5`) | `figures/tr/`, `figures/en/`. Paket ve bazı şekiller UAV-VisLoc görüntüsü içerdiği için depoya girmez |
 
 **Test adımı hakkında:** `90_ablation.py --final`, `configs/final_manifest.json`'daki sha256'larla dondurulmuş
 girdileri doğrular ve her değerlendirmeden sonra kilit bırakır (`guvenloc/final_guard.py`, F6-1). Kendi makinenizde
