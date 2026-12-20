@@ -52,6 +52,36 @@ Ayrıntı: [docs/faz8_test.md](docs/faz8_test.md).
 
 Hız (RTX 3090): tam sistem ≈ 684 ms/kare, en çok **3,6 GB GPU belleği** — 8 GB'lık bir kartta çalışır.
 
+## Dergi revizyonu (v1.2, Aralık 2026)
+
+Makalenin dergi sürümü için üç ek analiz yapıldı. Faz 6 sistemi hiç değiştirilmedi: yeniden eğitim, yeniden kalibrasyon
+ve ayar yok. Faz 6 ve Faz 8 sonuç dosyalarına da dokunulmadı; bütün yeni çıktılar `results/post/` altında.
+
+**AerialVL dış testi (ön-kayıtlı, tek koşu).** Ölçütler [configs/aerialvl_prereg.yaml](configs/aerialvl_prereg.yaml)
+dosyasında. Bu dosya, AerialVL karelerinde RoMa v2, M1-C ve M2 hiç çalıştırılmadan önce geliştirme deposunda commit
+edildi (`1c305952d94e`, 19.12.2026 16:07 +03). Dosyanın SHA-256'sı `75908f53…43ec2c`; bu depodaki kopya bayt bayt aynı.
+Koşu, bu dosyayla birlikte model ve parametrelerin SHA-256'larını tutan [configs/aerialvl_manifest.json](configs/aerialvl_manifest.json)
+ile kilitlendi. Kapsam: 11 uçuş, 880 pozitif kare, 880 negatif kare. Tam tablo:
+[aerialvl_test.md](docs/sonuclar/post/aerialvl_test.md).
+
+| Ölçüt | Ne istiyor | Sonuç | |
+|---|---|---|---|
+| **E1** (H4'ün tekrarı) | filtrenin medyan hatayı azaltması, kapsama ≥ 0,88 | **220 → 32 m (−%85,4)**, Wilcoxon p = 4·10⁻²⁵, kapsama 0,968 | ✓ |
+| **E2** (H3'ün tekrarı) | Faz 6 τ'suyla FAR-neg ≤ 0,05, kapsama ≥ 0,88 | FAR-neg 0,207, kapsama 0,818 | ✗ |
+| **E3** (tuzak eşiği) | uçuş içi tuzaklardan τ: FAR-neg'in %95 alt sınırı ≤ 0,05, kapsama ≥ 0,88 | FAR-neg 0,065 [0,049; 0,083], kapsama 0,933 | ✓ (kıl payı) |
+
+E3, ölçek tahminine duyarlı. Ölçek × 0,9 ve × 1,1 alınınca tuzak eşiğinde FAR-neg 0,070 ve 0,034 çıkıyor
+([aerialvl_scale_sens.md](docs/sonuclar/post/aerialvl_scale_sens.md), post hoc). Uçuş bazında sonuçlar
+[aerialvl_far_by_seq.md](docs/sonuclar/post/aerialvl_far_by_seq.md) dosyasında.
+
+**Conformal ret neden yeni bölgelere taşınmıyor?** Negatif skorların dağılımı bölgeden bölgeye kayıyor. Kalibrasyon
+bölgelerinde FAR-neg 0,049, test bölgelerinde 0,088 (06'da 0,143). Kayma, iki örneklem KS testinde her test bölgesinde
+anlamlı. Bölge içi etiketsiz tuzak karolarla kurulan eşik oranı 0,052'ye indiriyor; bu ikincil bir analizdir
+([conformal_transfer.md](docs/sonuclar/post/conformal_transfer.md), [faz8_test.md](docs/faz8_test.md)).
+
+**Tohum duyarlılığı.** Parçacık filtresi 5 tohumla çalıştırıldı. Test bölgelerinde medyan hata 28,3 ± 0,5 m,
+kapsama 0,907 ± 0,006; H4 beş tohumun hepsinde sağlanıyor ([filter_seeds.md](docs/sonuclar/post/filter_seeds.md)).
+
 ## Demo
 
 ```bash
@@ -119,6 +149,9 @@ Paketi açtıysanız M1 eğitimini (Faz 2) atlayabilirsiniz; çift listesi de pa
 | 6 test | `python scripts/80_final_prep.py`; `python scripts/81_freeze.py`; `python scripts/90_ablation.py --final` | [docs/faz6_test.md](docs/faz6_test.md) |
 | 6 hız | `python scripts/91_speed.py --n 60` | [speed.md](docs/sonuclar/faz6/speed.md) |
 | makale şekilleri | `python scripts/96_export_figdata.py` (veri ve sonuçların olduğu makinede; `figdata/` paketi), sonra `python scripts/97_figures.py` (`--lang tr` / `--lang en`, `--only 4 5`) | `figures/tr/`, `figures/en/`. Paket ve bazı şekiller UAV-VisLoc görüntüsü içerdiği için depoya girmez |
+| revizyon: AerialVL | `python scripts/99_aerialvl_fetch.py` (indirme ve seyreltme, sha256 `docs/checksums/aerialvl_frames.sha256`); `99_aerialvl_scale.py`; `99_aerialvl_run.py --prep`, `--rehearse`, `--freeze`, `--final` (tek koşu); `99_aerialvl_posthoc.py`; `98_aerialvl_far_by_seq.py`; `98_aerialvl_scale_sens.py` | [aerialvl_test.md](docs/sonuclar/post/aerialvl_test.md) |
+| revizyon: aktarım, tohumlar | `python scripts/98_conformal_transfer.py`; `python scripts/98_filter_seeds.py` | [conformal_transfer.md](docs/sonuclar/post/conformal_transfer.md), [filter_seeds.md](docs/sonuclar/post/filter_seeds.md) |
+| dergi şekilleri (CVIU) | `python scripts/98_cviu_figures.py --schematics` (GPU ve veri gerekmez; `results/post/` tablolarından) | `results/post/cviu_figs/fig1–4.pdf` |
 
 **Test adımı hakkında:** `90_ablation.py --final`, `configs/final_manifest.json`'daki sha256'larla dondurulmuş
 girdileri doğrular ve her değerlendirmeden sonra kilit bırakır (`guvenloc/final_guard.py`, F6-1). Kendi makinenizde
@@ -134,8 +167,9 @@ Testler: `python -m pytest -q` (GPU testleri CI'da atlanır).
 guvenloc/      kütüphane: veri okuma, coğrafya, eşleştirici, M1–M4, uçtan uca hat (pipeline.py)
 scripts/       numaralı betikler — numara sırası çalıştırma sırasıdır (10 veri … 90 ablasyon)
 app/           Gradio prototipi
-configs/       bölge ayrımı, ön-kayıtlı hipotezler (h1–h4.yaml), test dondurma manifesti
+configs/       bölge ayrımı, ön-kayıtlı hipotezler (h1–h4.yaml, aerialvl_prereg.yaml), dondurma manifestleri
 docs/          faz raporları ve kararlar; docs/sonuclar/ sonuç tablolarının kopyaları
+results/post/  dergi revizyonunun çıktı tabloları (post hoc ve AerialVL tek koşusu; görüntü yok)
 tests/         pytest
 ```
 
@@ -151,6 +185,7 @@ tests/         pytest
 | Faz 5 — M4 parçacık filtresi | [faz5_m4.md](docs/faz5_m4.md) | v0.4 |
 | Faz 6 — test, ablasyon, hız, prototip, açık kaynak | [faz6_test.md](docs/faz6_test.md) | v1.0 |
 | Faz 8 — revizyon, ikinci ön-kayıtlı değerlendirme | [faz8_test.md](docs/faz8_test.md), [faz8_kararlar.md](docs/faz8_kararlar.md), [faz8_rapor.md](docs/faz8_rapor.md) | v1.1 |
+| Dergi revizyonu — AerialVL dış testi, conformal aktarım, tohumlar | [docs/sonuclar/post/](docs/sonuclar/post/), ön-kayıt [aerialvl_prereg.yaml](configs/aerialvl_prereg.yaml) | v1.2 |
 
 Her faz belgesinde karar tablosu (F*x*-*y*: ne, neden) ve sonuç tabloları var.
 

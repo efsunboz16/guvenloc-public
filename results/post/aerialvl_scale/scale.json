@@ -1,0 +1,133 @@
+{
+  "rule": {
+    "why": "karo boyutu ve odometri ölçeği irtifa ister; GPS + drone↔drone kayması altimetrenin yerini tutar",
+    "allowed_before_registration": "YALNIZ scripts/99_aerialvl_scale.py: drone↔drone normalize çapraz korelasyon (NCC). RoMa, M1-C, M2 ve uydu haritası kullanılmaz",
+    "anchors_per_sequence": 20,
+    "baseline_m": 30,
+    "widths_px": [
+      1024,
+      512
+    ],
+    "min_overlap": 0.35,
+    "max_res_diff": 0.03,
+    "max_heading_dev_deg": 15,
+    "min_valid_pairs": 10,
+    "estimate": "uçuş ölçeği = geçerli çiftlerde GPS yer değiştirmesi / piksel kaymasının medyanı",
+    "max_rel_drift": 0.15,
+    "revision": "ilk kural (commit 2b33756) faz korelasyonuydu ve yetersiz kaldı: geçersiz çiftlerin %89'u sıfıra yakın kaymaya kilitlendi, 11 uçuşun 4'ü elendi (docs/sonuclar/post/aerialvl_scale_deneme1.md). 19.12.2026'da, hiçbir konumlandırma sonucu görülmeden, yalnız kayma yöntemi NCC ile değiştirildi; geçerlilik eşikleri aynı",
+    "validation": "ayarlar UAV-VisLoc geliştirme bölgelerinde, AerialVL ölçülmeden seçildi (docs/sonuclar/post/aerialvl_scale_validate.md)",
+    "reporting": "makalede ölçeğin GPS'ten kestirildiği ve GT GPS'i kullandığı açıkça yazılır"
+  },
+  "sequences": {
+    "2023-03-11-11-48-35": {
+      "n_valid": 16,
+      "n_pairs": 20,
+      "m_per_px": 0.12028763778226201,
+      "rel_iqr": 0.17927390546103303,
+      "rel_drift": 0.036278907063592984,
+      "heading": 91.32933536281794,
+      "status": "ok",
+      "per_frame_interpolation": false
+    },
+    "2023-03-16-16-58-43": {
+      "n_valid": 18,
+      "n_pairs": 20,
+      "m_per_px": 0.12141144912867308,
+      "rel_iqr": 0.08542930840381366,
+      "rel_drift": 0.10896307662236812,
+      "heading": 91.88723158653033,
+      "status": "ok",
+      "per_frame_interpolation": false
+    },
+    "2023-03-16-18-04-01": {
+      "n_valid": 16,
+      "n_pairs": 20,
+      "m_per_px": 0.11799897372448001,
+      "rel_iqr": 0.10259146587865833,
+      "rel_drift": 0.027951413567051945,
+      "heading": 90.78407811190623,
+      "status": "ok",
+      "per_frame_interpolation": false
+    },
+    "2023-03-18-12-18-25": {
+      "n_valid": 18,
+      "n_pairs": 20,
+      "m_per_px": 0.09128901009690031,
+      "rel_iqr": 0.04396455080916977,
+      "rel_drift": 0.021124382672530608,
+      "heading": 90.65687435360485,
+      "status": "ok",
+      "per_frame_interpolation": false
+    },
+    "2023-03-18-12-47-05": {
+      "n_valid": 15,
+      "n_pairs": 20,
+      "m_per_px": 0.1592533340527189,
+      "rel_iqr": 0.05707267675342426,
+      "rel_drift": 0.026849832442678235,
+      "heading": 91.4859659303735,
+      "status": "ok",
+      "per_frame_interpolation": false
+    },
+    "2023-03-18-14-38-32": {
+      "n_valid": 20,
+      "n_pairs": 20,
+      "m_per_px": 0.1277492571385413,
+      "rel_iqr": 0.13386442751763164,
+      "rel_drift": 0.10147982226508638,
+      "heading": 89.5094405948841,
+      "status": "ok",
+      "per_frame_interpolation": false
+    },
+    "2023-03-18-15-01-14": {
+      "n_valid": 20,
+      "n_pairs": 20,
+      "m_per_px": 0.09258017792272491,
+      "rel_iqr": 0.16516187546284739,
+      "rel_drift": 0.13861211956328193,
+      "heading": 91.79344269903217,
+      "status": "ok",
+      "per_frame_interpolation": false
+    },
+    "2023-03-18-15-40-18": {
+      "n_valid": 20,
+      "n_pairs": 20,
+      "m_per_px": 0.1272009541520874,
+      "rel_iqr": 0.07741094751465069,
+      "rel_drift": 0.041822912562080136,
+      "heading": 89.01982278997805,
+      "status": "ok",
+      "per_frame_interpolation": false
+    },
+    "2023-03-18-16-30-27": {
+      "n_valid": 20,
+      "n_pairs": 20,
+      "m_per_px": 0.13013086564373572,
+      "rel_iqr": 0.12341201380682805,
+      "rel_drift": 0.13460678188880013,
+      "heading": 90.3825747312581,
+      "status": "ok",
+      "per_frame_interpolation": false
+    },
+    "2023-03-18-16-43-16": {
+      "n_valid": 19,
+      "n_pairs": 20,
+      "m_per_px": 0.12324009627653079,
+      "rel_iqr": 0.07608902950353026,
+      "rel_drift": 0.06507234934734646,
+      "heading": 89.28211451690669,
+      "status": "ok",
+      "per_frame_interpolation": false
+    },
+    "2023-03-18-16-55-37": {
+      "n_valid": 19,
+      "n_pairs": 20,
+      "m_per_px": 0.12564681758711385,
+      "rel_iqr": 0.09039509957969957,
+      "rel_drift": 0.08430301894407219,
+      "heading": 88.91072048287731,
+      "status": "ok",
+      "per_frame_interpolation": false
+    }
+  }
+}
