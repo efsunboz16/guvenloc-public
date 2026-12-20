@@ -19,6 +19,8 @@ results/*
 !results/.gitkeep
 # MIMARI §3.2: deney kaydı (results/runs.csv) git'te tutulur
 !results/runs.csv
+# Dergi revizyonu: post hoc analizlerin ve AerialVL tek koşusunun çıktı tabloları (görüntü yok)
+!results/post/
 
 # Model weights and visualizations
 *.pt

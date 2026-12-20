@@ -1,0 +1,99 @@
+# Ön-kayıt — AerialVL dış testi (yayın revizyonu, madde 3). KAYITLI: 19.12.2026, AerialVL kareleri üzerinde RoMa, M1-C ve M2
+# hiç çalıştırılmadan commit edildi. Kayıttan önce yapılanlar yalnız `scale` (drone↔drone NCC) ve `visual_check`.
+# Bu commit'in hash'i makalenin "Experimental protocol / AerialVL" paragrafına yazılır.
+version: aerialvl_v1
+status: registered       # tek koşunun tamamlandığı kilit dosyasından anlaşılır: results/post/aerialvl/locks/aerialvl.done
+
+dataset:
+  name: AerialVL
+  citation: "He et al., IEEE RA-L 9(10):8210-8217, 2024, doi:10.1109/LRA.2024.3441491"
+  license: CC-BY-4.0
+  source: "huggingface.co/datasets/hmf21/AerialVL"
+  sequences: all          # 11 dizi (A01–A11, tarih sırasıyla); dışlama yalnız aşağıdaki kurallarla
+  n_frames: 880           # seyreltmeden sonra; bütün kareler harita içinde, dışlanan yok
+  measured: "yayımlanan karelerde toplam yol ≈ 56 km (makalede ≈ 70 km); makalede kendi ölçümümüz yazılır"
+  altitude: "kare başına yok; veri makalesine göre 120–200 m (UAV-VisLoc bölge medyanları 314–787 m): dağılım dışı, zorlu test"
+  heading: "bütün kareler doğuya bakar (README; ölçek ölçümünde 89–92°) → gt_heading = 90°"
+  map: "büyük harita, EPSG:4326, ≈ 0,96 m/px, Google Earth kaynaklı; görüntüsü makaleye konmadan kullanım koşulu denetlenir"
+  exclusion_rules:
+    - "GPS kaydı olmayan kare (irtifa kaydı veri setinde yok; ölçek `scale` kuralıyla)"
+    - "uydu haritasının dışında kalan kare (pozitif karo kesilemez)"
+  subsampling: "ardışık kareler arası yer mesafesi ≥ 60 m olacak şekilde seyreltme; kural koddan önce sabit (scripts/99_aerialvl_fetch.py)"
+
+scale:                   # yer ölçeği (m/piksel): veri setinde kare başına irtifa yok, altimetre kaydı yayımlanmamış
+  why: "karo boyutu ve odometri ölçeği irtifa ister; GPS + drone↔drone kayması altimetrenin yerini tutar"
+  allowed_before_registration: "YALNIZ scripts/99_aerialvl_scale.py: drone↔drone normalize çapraz korelasyon (NCC). RoMa, M1-C, M2 ve uydu haritası kullanılmaz"
+  anchors_per_sequence: 20         # seçilmiş karelerde eşit aralıklı
+  baseline_m: 30                   # eş kare: çapadan sonra GPS uzaklığı ≥ 30 m olan ilk kare (bütün karelerden)
+  widths_px: [1024, 512]           # NCC iki çözünürlükte; ölçek ilkinden
+  min_overlap: 0.35                # NCC tepesi, örtüşmesi karenin en az %35'i olan kaymalarda aranır
+  max_res_diff: 0.03               # iki çözünürlükteki kayma farkı / kayma ≤ 0,03 değilse çift geçersiz
+  max_heading_dev_deg: 15          # GPS yönü ile görüntü kaymasının ima ettiği yön, uçuş medyanından ≤ 15° değilse geçersiz
+  min_valid_pairs: 10              # altında kalırsa 19 ara çapa eklenir; yine altındaysa uçuş testten çıkar ve raporlanır
+  estimate: "uçuş ölçeği = geçerli çiftlerde GPS yer değiştirmesi / piksel kaymasının medyanı"
+  max_rel_drift: 0.15              # uçuşun zaman üçte birliklerinin medyanları arasında en büyük göreli fark; aşılırsa irtifa
+                                   # değişiyor: kare ölçeği, geçerli çiftlerin 5'li kayan medyanının zamana göre ara değeri
+  revision: "ilk kural (commit 2b33756) faz korelasyonuydu ve yetersiz kaldı: geçersiz çiftlerin %89'u sıfıra yakın kaymaya
+    kilitlendi, 11 uçuşun 4'ü elendi (docs/sonuclar/post/aerialvl_scale_deneme1.md). 19.12.2026'da, hiçbir konumlandırma
+    sonucu görülmeden, yalnız kayma yöntemi NCC ile değiştirildi; geçerlilik eşikleri aynı"
+  validation: "ayarlar UAV-VisLoc geliştirme bölgelerinde, AerialVL ölçülmeden seçildi (docs/sonuclar/post/aerialvl_scale_validate.md)"
+  reporting: "makalede ölçeğin GPS'ten kestirildiği ve GT GPS'i kullandığı açıkça yazılır"
+
+system:                  # Faz 6 sistemi, DEĞİŞMEDEN (hiçbir yeniden eğitim, yeniden kalibrasyon, ayar yok)
+  matcher: "romav2 2.0.1, base, 10.000 eşleşme, tohum 0"
+  m1c: "D2_olcek_rot90 + _s1 + _s2, TTA, q = 0.875 (politika 4e) ve 4a"
+  m2_score: "configs/h2.yaml (eğitim bölgelerinde lojistik)"
+  m3_params: "results/faz4/m3/m3_params_h3_v1.json (τ = -4.7608, q̂ = 20.673)"
+  m4: "results/faz5/m4/tune.json, κ = 3.25 (h4_dry.json), γ = 50 m, tohum 0"
+  manifest: "model, parametre ve ayar dosyaları configs/final_manifest.json ile aynı SHA-256 (--freeze denetler). 9 kod dosyası
+    Faz 8'de değişti; davranışın aynı kaldığı calib provasıyla denetlenir (scripts/99_aerialvl_run.py --rehearse)"
+
+pairs:                   # guvenloc/io_aerialvl.py; sabitler configs/pairs.yaml
+  tile_side: "ayak izi köşegeni + 400 m (ayak izi = uçuş ölçeği × 2048 × 1536 px)"
+  tile_px: 1024
+  prior_offset_m: 200
+  negatives: "kare başına 1: harita içinde (karonun ≥ %90'ı), GT'den ≥ 2,8 km rastgele karo; yer yoksa ≥ 1,4 km. Uçuşların hepsi
+    aynı bölgede olduğundan 'başka bölge' (easy) negatifi YOK; FAR-neg UAV-VisLoc'un hard negatifleriyle karşılaştırılır"
+  decoys: "kare başına 1: öncülden ≥ 2,8 km (yoksa 1,4 km), karenin negatif karosundan ≥ 1 karo kenarı uzak, ayrı rastgele akış.
+    Yalnız E3'ün τ'sunu belirler, değerlendirmeye girmez. Uçuşta n < 50 ise o uçuş Faz 6 τ'sunu kullanır (A01: 42, A02: 30)"
+  map_edge: "UAV-VisLoc ile aynı: pozitif karo haritadan taşabilir, taşan yer siyah; kare çıkarılmaz, tile_in_map kaydedilir"
+  counts: "880 pozitif, 880 negatif, 880 tuzak (hepsi ≥ 2,8 km)"
+
+rows:                    # scripts/99_aerialvl_run.py
+  R1: "RoMa 0°, inlier ≥ 653"
+  R2: "4 yön, en çok inlier, ≥ 1462"
+  R4: "M1-C politika 4e"
+  R6: "M1-C 4a dönmesi, hacim tepesi, S > τ (Faz 6), yarıçap q̂·σ̂"
+  "R6-tuzak": "R6, τ uçuşun kendi tuzaklarından (α = 0,05); q̂ Faz 6'dan, değişmeden"
+  R7: "parçacık filtresi; kabul R6 ile (Faz 6 τ)"
+  "R7-γ": "R7, γ = 50 m kapısı"
+
+criteria:                # E1 = H4, E2 = H3 (birebir); E3 yeni kural, FAR ölçütü güven aralığıyla
+  E1_fusion:             # = H4
+    median_reduction_min: 0.20       # R7 medyan hatası R6'dan en az %20 düşük
+    wilcoxon_p_max: 0.05             # tek yönlü
+    coverage_min: 0.88
+  E2_conformal_global:   # = H3, Faz 6 τ ile (beklenti: aktarım bozulabilir; yine de kayıtlı)
+    far_neg_max: 0.05
+    coverage_min: 0.88
+    coverage_hard_min: 0.88
+  E3_conformal_decoy:    # birincil yeni kural: dizi içi tuzak τ'su
+    far_neg_ci_low_max: 0.05         # FAR-neg'in Clopper–Pearson %95 GA alt sınırı ≤ 0,05 (FAR hedefi anlamlı aşmıyor)
+    why: "τ, FAR'ı α = 0,05'e ayarlar; 'nokta tahmini ≤ 0,05' kusursuz kalibre yöntemde bile ≈ %50 şansla tutmaz. E2'den (H3)
+      daha gevşek; makalede belirtilir, nokta tahmini ve GA birlikte yazılır. 19.12.2026, AerialVL sonucu görülmeden"
+    coverage_min: 0.88
+  E_rule: "E1–E3'ün her biri bütün parçaları sağlanırsa sağlanır; 880 kare havuzlanmış; tutmayan ölçüt tutmadı yazılır"
+  m1c_heading: "ölçüt YOK, yalnız bilgi: bütün kareler tek yöne baktığından M1-C çeşitli yönlerde sınanmış sayılmaz"
+  reported_without_criterion: [R1, R2, R4, R6, R7, R7-γ, "başarı@25/50 m", "RoMa çağrısı/kare ve çağrı süresi", "dizi bazında medyan hata"]
+
+statistics:
+  ci: "50 karelik bloklarla blok bootstrap, B = 2000; oranlar için Clopper–Pearson"
+  tests: "Wilcoxon (tek yönlü), McNemar; Holm R1–R2–R4–R6–R7 zincirinde (8 test)"
+
+numerics: "GPU hacim toplamı aynı girdide ≈ 1e-6 oynar; filtre bunu büyütür (calib'de medyan 38,1 ↔ 38,3 m). Tek koşunun çıktısı
+  resmîdir, yeniden koşulup seçim yapılmaz"
+
+visual_check: "kayıttan önce yalnız koordinat denetimi: her uçuşun ortadaki karesi (toplam 11) harita kesitinin yanında gözle
+  karşılaştırılır; eşleştirici yok, hiçbir kural bu bakışa göre seçilmez (docs/sonuclar/post/aerialvl_konum_denetimi.md)"
+
+locking: "betik 99_aerialvl_run.py, guvenloc.final_guard anahtarı 'aerialvl_v1'; tek koşu, ikinci koşu yalnız kayıtlı kod hatasıyla"
