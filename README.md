@@ -2,12 +2,14 @@
 
 **Drone karesinden uydu haritasında konum ve yön — ve sistemin ne zaman emin olmadığını söyleyen bir güven ölçüsü.**
 
-TÜBİTAK 2209-A araştırma projesi · [UAV-VisLoc](https://github.com/IntelliSensing/UAV-VisLoc) veri kümesi · MIT lisanslı kod
+TÜBİTAK 2209-A araştırma projesi · [UAV-VisLoc](https://github.com/IntelliSensing/UAV-VisLoc) ve [AerialVL](https://huggingface.co/datasets/hmf21/AerialVL) veri kümeleri · MIT lisanslı kod
 
-![Mod 2 — uçuş oynatıcısı](docs/gorseller/mod2_ucus.jpg)
+![GüvenLoc'a genel bakış](docs/gorseller/genel_bakis.png)
 
-*Prototipte bir test uçuşu (bölge 02, kare 761). Beyaz: GPS yörüngesi; mavi: parçacık filtresinin kestirimi ve güven
-dairesi; açık mavi noktalar: parçacıklar. Bu karede filtre hatası 17,7 m.*
+*Makalenin Şekil 1'i. Soldan sağa: girdi, tek kare örnekleri (kabul: hata 29,6 m, güven dairesinin içinde; ret:
+skor eşiğin altında, sistem "eşleşme yok" diyor) ve bir uçuşta parçacık filtresinin izi. Drone kareleri:
+[AerialVL](https://huggingface.co/datasets/hmf21/AerialVL) (He vd., 2024), CC BY 4.0, kırpılıp üzerine çizildi; uydu
+karoları şematik.*
 
 ## Ne yapıyor?
 
@@ -21,6 +23,10 @@ olduğunu ve hangi yöne baktığını bulur. Her adım bir modül:
 | 3 | **M2** — oylama hacmi | Eşleşmelerden konum ve yön için bir olasılık haritası kurar; tepe noktası tahmin, yayılımı belirsizlik olur |
 | 4 | **M3** — conformal kabul/ret | Skor eşiğin altındaysa "eşleşme yok" der; kabul edilen her tahmine %90 hedefli bir güven dairesi çizer |
 | 5 | **M4** — parçacık filtresi | Ardışık kareler arasındaki hareketi kullanarak tek kare hatalarını süzer, yörüngeyi düzgünleştirir |
+
+![Boru hattı](docs/gorseller/boru_hatti.png)
+
+*Boru hattı (makalenin Şekil 2'si). Filtrenin öngördüğü yayılım γ = 50 m'nin altındaysa uydu eşleştirmesi atlanır.*
 
 ## Sonuçlar
 
@@ -43,6 +49,10 @@ Ablasyon (test, 2.177 pozitif kare; tam tablo [ablation_test.md](docs/sonuclar/f
 | + M1-C yön tahmini | 0,377 | 120 m | 2,05 |
 | + M2 + M3 (tek kare, güvenli) | 0,352 | 208 m | 1 |
 | **+ M4 filtre (tam sistem)** | **0,451** | **28 m** | 1 |
+
+![Bölge kırılımı](docs/gorseller/bolgeler.png)
+
+*Test bölgelerine göre başarı@25 m (a) ve tek kareden filtreye medyan hata (b) (makalenin Şekil 3'ü).*
 
 **İkinci değerlendirme (Faz 8, v1.1):** modüller rolleri değiştirilmeden 7 geliştirme bölgesiyle revize edildi,
 ölçütler aynı kalarak yeniden ön-kaydedildi ve aynı test bölgelerinde bir kez daha değerlendirildi. Hiçbir hipotez tam
@@ -79,6 +89,11 @@ bölgelerinde FAR-neg 0,049, test bölgelerinde 0,088 (06'da 0,143). Kayma, iki 
 anlamlı. Bölge içi etiketsiz tuzak karolarla kurulan eşik oranı 0,052'ye indiriyor; bu ikincil bir analizdir
 ([conformal_transfer.md](docs/sonuclar/post/conformal_transfer.md), [faz8_test.md](docs/faz8_test.md)).
 
+![Negatif skorlar](docs/gorseller/negatif_skorlar.png)
+
+*Negatif skorların kuyrukları bölgeden bölgeye kayıyor (a); ortak τ'da yanlış kabul oranı, yanlış karonun geldiği yere
+göre (b) (makalenin Şekil 4'ü).*
+
 **Tohum duyarlılığı.** Parçacık filtresi 5 tohumla çalıştırıldı. Test bölgelerinde medyan hata 28,3 ± 0,5 m,
 kapsama 0,907 ± 0,006; H4 beş tohumun hepsinde sağlanıyor ([filter_seeds.md](docs/sonuclar/post/filter_seeds.md)).
 
@@ -93,20 +108,16 @@ Uzak bir sunucuda çalışıyorsa: `ssh -L 7860:127.0.0.1:7860 kullanici@sunucu`
 **Mod 1 — tek kare:** bölge ve kare seç (ya da kendi drone görüntünü yükle), *Konumlandır*'a bas. Uydu karosunda
 tahmin, yön oku, güven dairesi ve GPS konumu çizilir.
 
-| Kabul: hata 5 m, GPS dairenin içinde | Ret: tahmin 758 m uzakta, sistem "eşleşme yok" diyor |
-|---|---|
-| ![Mod 1 — kabul](docs/gorseller/mod1_kabul.jpg) | ![Mod 1 — ret](docs/gorseller/mod1_ret.jpg) |
-
 **Mod 2 — uçuş:** bölge seç, *Uçuşu yükle*, *▶ Oynat*. Haritada GPS ve filtre yörüngesi, parçacık bulutu, güven
-dairesi ve uydu eşleştirmesinin atlandığı kareler görünür (yukarıdaki görsel).
+dairesi ve uydu eşleştirmesinin atlandığı kareler görünür.
 
 **Rota deneme arayüzü:** `python app/rota_app.py` (http://127.0.0.1:7861). Mod 2'nin oynatıcısını farklı rotalarla
 çalıştırır: orijinal, ters, rastgele parça, rastgele atlama ya da bölgede tamamen yeni bir rastgele rota (adımlar RoMa v2
 ile yeniden hesaplanır, GPU gerekir); kare düşürme oranı ve filtre modu (odometri / sabit hız) seçilebilir. Hiçbir şey
 kaydedilmez.
 
-<sub>Ekran görüntülerindeki drone kareleri ve uydu haritaları UAV-VisLoc veri kümesindendir (Xu vd., 2024; uydu
-haritaları Google Maps kaynaklı) ve yalnız tanıtım amacıyla, atıfla gösterilmiştir.</sub>
+<sub>Prototip UAV-VisLoc verisiyle çalışır. Bu veri kümesinin görüntüleri depoda yer almaz; önceki ekran görüntüleri
+20.12.2026'da kaldırıldı (bkz. [THIRD_PARTY.md](THIRD_PARTY.md)).</sub>
 
 ## Kurulum
 
@@ -192,6 +203,7 @@ Her faz belgesinde karar tablosu (F*x*-*y*: ne, neden) ve sonuç tabloları var.
 ## Lisans ve atıf
 
 Kod **MIT** ([LICENSE](LICENSE)); atıf bilgisi [CITATION.cff](CITATION.cff). Veri kümesi, RoMa v2 ve DINOv3 bu depoda
-dağıtılmaz, kendi koşullarıyla edinilir: [THIRD_PARTY.md](THIRD_PARTY.md). UAV-VisLoc'un lisansı belirtilmediği için
-depoda veri kümesinden yalnız yukarıdaki tanıtım ekran görüntüleri vardır; M1 ağırlıkları ve meta veri yalnız
+dağıtılmaz, kendi koşullarıyla edinilir: [THIRD_PARTY.md](THIRD_PARTY.md). Depoda UAV-VisLoc'tan hiçbir
+görüntü yoktur (önceki üç tanıtım ekran görüntüsü 20.12.2026'da kaldırıldı); şekillerdeki drone kareleri AerialVL'dendir
+(CC BY 4.0); M1 ağırlıkları ve meta veri yalnız
 araştırma amaçlıdır (F6-6).
